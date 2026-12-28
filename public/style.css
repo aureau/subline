@@ -242,11 +242,16 @@ dialog textarea { resize: vertical; }
 
 @media (pointer: coarse) and (orientation: landscape) {
   .fullscreen-player .youtube-playback { display: flex; justify-content: start; margin: 4px 12px; }
+}
+
+@media (max-width: 570px) and (orientation: portrait) {
   .fullscreen-player:has(.youtube-playback:not([hidden])) { grid-template-rows: auto minmax(252px, 1fr) auto; }
 }
 
-@media (max-width: 570px) {
-  .fullscreen-player:has(.youtube-playback:not([hidden])) { grid-template-rows: auto minmax(252px, 1fr) auto; }
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  .fullscreen-player:has(.youtube-playback:not([hidden])) .player-header { padding-inline-end: 95px; }
+  .fullscreen-player .youtube-playback { position: absolute; inset: auto 12px calc(100% + 4px) auto; margin: 0; }
+  .fullscreen-player .caption-display { min-height: 48px; padding-block: 5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
