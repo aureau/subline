@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f2">
+  <title>Subline · Watch in two languages</title>
+  <link rel="icon" href="./favicon.png" type="image/png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./" aria-label="Subline home">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        Subline
+      </a>
+      <a class="upstream" href="https://github.com/aureau/sublang" target="_blank" rel="noopener noreferrer">Sublang <span data-icon="external"></span></a>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Watch in two languages<span>.</span></h1>
+        <p>Play a video and follow its subtitles in your language.</p>
+      </div>
+      <button class="primary intro-action" id="open-video" type="button"><span data-icon="plus"></span> Open video</button>
+    </section>
+
+    <div class="watch-grid">
+      <section class="card player-card" id="watch-player" aria-labelledby="video-title">
+        <div class="player-header">
+          <div class="video-label">
+            <span class="video-icon" data-icon="film"></span>
+            <div>
+              <h2 id="video-title">A walk through Valparaíso</h2>
+              <p id="video-kind">Spanish demo</p>
+            </div>
+          </div>
+          <div class="player-actions">
+            <div class="segmented" role="group" aria-label="Subtitle display">
+              <button type="button" data-mode="original" aria-pressed="false">Original</button>
+              <button type="button" data-mode="translation" aria-pressed="false">Translation</button>
+              <button type="button" data-mode="dual" aria-pressed="true">Dual</button>
+            </div>
+            <button class="icon-button fullscreen-button" id="fullscreen" type="button" aria-label="Enter fullscreen" title="Enter fullscreen" data-icon="fullscreen"></button>
+          </div>
+        </div>
+        <div class="player-shell">
+          <div class="media" id="media"></div>
+          <p id="playback-status" class="media-error" role="status" hidden></p>
+        </div>
+        <div class="caption-display" aria-label="Current subtitles">
+          <div class="caption-line" id="original-line">
+            <span class="language-badge" id="original-code">ES</span>
+            <p id="original-text"></p>
+          </div>
+          <div class="caption-line target-caption" id="translated-line">
+            <span class="language-badge" id="target-code">EN</span>
+            <p id="translated-text"></p>
+          </div>
+          <div class="caption-empty" id="caption-empty" hidden></div>
+        </div>
+      </section>
+
+      <section class="card transcript-card" aria-labelledby="transcript-title">
+        <div class="section-header">
+          <div>
+            <h2 id="transcript-title">Transcript</h2>
+            <p>Tap a line to jump to it.</p>
+          </div>
+          <span class="line-count" id="line-count"></span>
+        </div>
+        <div class="transcript-scroll" id="transcript" tabindex="0" aria-label="Subtitle lines"></div>
+        <div class="timing">
+          <div class="timing-label">
+            <span data-icon="clock"></span>
+            <span>Subtitle timing</span>
+          </div>
+          <div class="timing-controls" aria-label="Subtitle timing adjustment">
+            <button type="button" id="earlier" aria-label="Move subtitles 100 milliseconds earlier" data-icon="minus"></button>
+            <button type="button" id="offset" class="offset" aria-label="Reset subtitle timing" title="Reset subtitle timing">0.0 s</button>
+            <button type="button" id="later" aria-label="Move subtitles 100 milliseconds later" data-icon="plus"></button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="card tracks-card" id="tracks" aria-labelledby="tracks-title">
+      <div class="section-header">
+        <div>
+          <h2 id="tracks-title">Subtitle tracks</h2>
+          <p>Use your own files or generate a translation.</p>
+        </div>
+        <button class="button export" id="download" type="button" hidden><span data-icon="download"></span> Save SRT</button>
+      </div>
+      <div class="track-grid">
+        <section class="track">
+          <div class="track-name">
+            <span class="track-icon" data-icon="captions"></span>
+            <div>
+              <h3>Original</h3>
+              <p id="original-name">Spanish demo</p>
+            </div>
+          </div>
+          <div class="track-actions">
+            <button class="button" id="pick-original" type="button"><span data-icon="upload"></span> Import SRT / VTT</button>
+            <button class="text-button" id="paste-captions" type="button">Paste transcript</button>
+            <input type="file" id="original-file" accept=".srt,.vtt,text/vtt" hidden>
+          </div>
+        </section>
+        <section class="track">
+          <div class="track-name">
+            <span class="track-icon warm" data-icon="translate"></span>
+            <div>
+              <h3>Translation</h3>
+              <p id="translation-name">English demo</p>
+            </div>
+          </div>
+          <div class="track-actions">
+            <button class="button" id="pick-translation" type="button"><span data-icon="upload"></span> Import SRT / VTT</button>
+            <button class="primary" id="translate" type="button"><span data-icon="translate"></span> Translate track</button>
+            <button class="text-button" id="cancel" type="button" hidden>Stop</button>
+            <input type="file" id="translation-file" accept=".srt,.vtt,text/vtt" hidden>
+          </div>
+        </section>
+      </div>
+      <p class="notice" id="track-status" role="status" hidden></p>
+    </section>
+  </main>
+
+  <dialog id="video-dialog" aria-labelledby="video-dialog-title">
+    <div class="dialog-header">
+      <h2 id="video-dialog-title">Open a video</h2>
+      <button class="icon-button" type="button" data-close aria-label="Close" data-icon="close"></button>
+    </div>
+    <form id="youtube-form">
+      <label for="youtube-url">YouTube link</label>
+      <div class="field-row">
+        <input id="youtube-url" placeholder="https://youtu.be/…" inputmode="url" autocomplete="off" required>
+        <button class="primary" type="submit">Open</button>
+      </div>
+      <p class="field-note">Add an SRT, VTT, or timestamped transcript after opening a YouTube video.</p>
+      <p class="field-error" id="video-form-error" role="alert" hidden></p>
+    </form>
+    <div class="dialog-footer">
+      <button class="button" id="pick-video" type="button"><span data-icon="upload"></span> Choose local video</button>
+      <button class="text-button" id="load-demo" type="button">Load demo</button>
+      <input type="file" id="local-video" accept="video/*,.mp4,.webm,.mov,.m4v" hidden>
+    </div>
+  </dialog>
+
+  <dialog id="paste-dialog" aria-labelledby="paste-dialog-title">
+    <div class="dialog-header">
+      <h2 id="paste-dialog-title">Paste a transcript</h2>
+      <button class="icon-button" type="button" data-close aria-label="Close" data-icon="close"></button>
+    </div>
+    <form id="paste-form">
+      <label for="paste-text">Transcript with timestamps</label>
+      <textarea id="paste-text" rows="8" maxlength="2097152" placeholder="0:00&#10;First line of the transcript&#10;0:04&#10;Next line" required></textarea>
+      <p class="field-note">Keep the timestamps when copying from YouTube. SRT and WebVTT text also work.</p>
+      <p class="field-error" id="paste-error" role="alert" hidden></p>
+      <button class="primary" type="submit">Import transcript</button>
+    </form>
+  </dialog>
+
+  <dialog id="translate-dialog" aria-labelledby="translate-dialog-title">
+    <div class="dialog-header">
+      <h2 id="translate-dialog-title">Translate subtitles</h2>
+      <button class="icon-button" type="button" data-close aria-label="Close" data-icon="close"></button>
+    </div>
+    <form id="translate-form">
+      <label for="provider">Translator</label>
+      <select id="provider">
+        <option value="local">Local model · Spanish to English</option>
+        <option value="deepl" disabled>DeepL · API key required</option>
+      </select>
+      <div class="language-selectors" id="deepl-languages" hidden>
+        <div><label for="source-language">Source</label><select id="source-language"></select></div>
+        <div><label for="target-language">Target</label><select id="target-language"></select></div>
+      </div>
+      <p class="field-note" id="provider-note"></p>
+      <p class="field-error" id="translate-error" role="alert" hidden></p>
+      <button class="primary" type="submit">Start translation</button>
+    </form>
+  </dialog>
+</body>
+</html>

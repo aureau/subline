@@ -1,0 +1,27 @@
+1
+00:00:00,000 --> 00:00:02,900
+Bienvenidos a Valparaíso.
+
+2
+00:00:03,200 --> 00:00:06,800
+El puerto despierta entre cerros de colores.
+
+3
+00:00:07,200 --> 00:00:10,600
+Bajamos por esta calle de piedra.
+
+4
+00:00:11,000 --> 00:00:14,700
+Al fondo ya se alcanza a ver el mar.
+
+5
+00:00:15,200 --> 00:00:18,900
+Cada esquina tiene una historia distinta.
+
+6
+00:00:19,400 --> 00:00:23,600
+Y cuando baja el sol, todo se pinta de dorado.
+
+7
+00:00:24,100 --> 00:00:27,500
+Sigamos caminando un rato más.
