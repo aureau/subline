@@ -1,4 +1,4 @@
-import { env, pipeline } from './vendor/transformers.js'
+import { env, pipeline } from '@huggingface/transformers'
 
 const wasm = env.backends.onnx.wasm
 wasm.numThreads = 1
