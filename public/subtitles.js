@@ -104,6 +104,31 @@ export function activeCues(track, timeMs) {
   return track.cues.slice(first, end).filter((cue) => cue.endMs > timeMs)
 }
 
+export function nativeCaptionCues(tracks, offsetMs = 0) {
+  const boundaries = new Set()
+  for (const track of tracks) {
+    for (const cue of track.cues) {
+      if (cue.endMs + offsetMs <= 0) continue
+      boundaries.add(Math.max(0, cue.startMs + offsetMs))
+      boundaries.add(cue.endMs + offsetMs)
+    }
+  }
+  const timeline = [...boundaries].sort((a, b) => a - b)
+  const captions = []
+  for (let index = 0; index + 1 < timeline.length; index++) {
+    const startMs = timeline[index]
+    const endMs = timeline[index + 1]
+    const text = tracks.flatMap((track) => activeCues(track, startMs - offsetMs))
+      .map((cue) => cue.text)
+      .join('\n')
+    if (!text) continue
+    const previous = captions.at(-1)
+    if (previous?.endMs === startMs && previous.text === text) previous.endMs = endMs
+    else captions.push({ startMs, endMs, text })
+  }
+  return captions
+}
+
 export function transcriptRows(original, translation) {
   const rows = original.cues.map((cue) => ({ startMs: cue.startMs, source: cue, translations: [] }))
   const extras = []

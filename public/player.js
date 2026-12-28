@@ -1,5 +1,7 @@
 import { addIcon, iconButton } from './icons.js'
-import { formatClock } from './subtitles.js'
+import { formatClock, nativeCaptionCues } from './subtitles.js'
+
+const vttEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
 
 export function parseYouTubeLink(value) {
   const idPattern = /^[\w-]{11}$/
@@ -51,6 +53,10 @@ export function localPlayer(container, { src, poster, title }, onTime, onError) 
   controls.append(toggle, progress, clock, mute)
   container.replaceChildren(video, overlay, controls)
   let frame
+  let nativeTrack
+  let showingFullscreen = false
+  let subtitleTracks = []
+  let subtitleOffset = 0
 
   function update() {
     const duration = Number.isFinite(video.duration) ? video.duration : 0
@@ -88,9 +94,68 @@ export function localPlayer(container, { src, poster, title }, onTime, onError) 
     }
   }
 
+  function updateNativeCaptions() {
+    if (!window.VTTCue) return
+    if (!nativeTrack) {
+      if (!subtitleTracks.some((track) => track.cues.length)) return
+      nativeTrack = video.addTextTrack('subtitles', 'Subline subtitles')
+      nativeTrack.mode = showingFullscreen ? 'showing' : 'hidden'
+    }
+    const mode = nativeTrack.mode
+    if (mode === 'disabled') nativeTrack.mode = 'hidden'
+    const existing = nativeTrack.cues
+    while (existing?.length) nativeTrack.removeCue(existing[existing.length - 1])
+    for (const cue of nativeCaptionCues(subtitleTracks, subtitleOffset)) {
+      const text = cue.text.replace(/[&<>]/g, (character) => vttEntities[character])
+      nativeTrack.addCue(new VTTCue(cue.startMs / 1000, cue.endMs / 1000, text))
+    }
+    nativeTrack.mode = mode
+  }
+
+  function leaveNativeFullscreen() {
+    if (!showingFullscreen) return
+    showingFullscreen = false
+    if (nativeTrack) nativeTrack.mode = 'disabled'
+    video.controls = false
+  }
+
+  function onFullscreenChange() {
+    if (document.fullscreenElement !== video) leaveNativeFullscreen()
+  }
+
+  async function enterFullscreen() {
+    if (showingFullscreen) return
+    onError('')
+    const standardFullscreen = document.fullscreenEnabled && video.requestFullscreen
+    if (!standardFullscreen && video.readyState < 1) {
+      onError('Start the video, then try fullscreen again.')
+      return
+    }
+    try {
+      updateNativeCaptions()
+      showingFullscreen = true
+      if (nativeTrack) nativeTrack.mode = 'showing'
+      video.controls = true
+      if (standardFullscreen) {
+        await video.requestFullscreen({ navigationUI: 'hide' })
+      } else if (typeof video.webkitEnterFullscreen === 'function') {
+        video.webkitEnterFullscreen()
+      } else {
+        throw new Error('This browser does not support native video fullscreen.')
+      }
+    } catch {
+      leaveNativeFullscreen()
+      onError(video.readyState < 1
+        ? 'Start the video, then try fullscreen again.'
+        : 'The browser could not open native fullscreen for this video.')
+    }
+  }
+
   for (const evt of ['play', 'pause', 'ended']) video.addEventListener(evt, updateControls)
   for (const evt of ['loadedmetadata', 'durationchange', 'seeked', 'timeupdate']) video.addEventListener(evt, update)
   video.addEventListener('error', () => onError('This video could not be played. Try an MP4 with H.264 video.'))
+  video.addEventListener('fullscreenchange', onFullscreenChange)
+  video.addEventListener('webkitendfullscreen', leaveNativeFullscreen)
   overlay.addEventListener('click', togglePlayback)
   toggle.addEventListener('click', togglePlayback)
   mute.addEventListener('click', () => {
@@ -105,11 +170,20 @@ export function localPlayer(container, { src, poster, title }, onTime, onError) 
   update()
 
   return {
+    enterFullscreen,
+    setSubtitles(tracks, offsetMs) {
+      if (subtitleOffset === offsetMs && subtitleTracks.length === tracks.length &&
+          subtitleTracks.every((track, index) => track === tracks[index])) return
+      subtitleTracks = tracks
+      subtitleOffset = offsetMs
+      if (showingFullscreen) updateNativeCaptions()
+    },
     seek(ms) {
       video.currentTime = Math.min(ms / 1000, video.duration || Infinity)
       update()
     },
     destroy() {
+      leaveNativeFullscreen()
       video.pause()
       video.removeAttribute('src')
       video.load()
@@ -155,8 +229,9 @@ export function youtubePlayer(container, { id, start }, onTime, onError) {
   container.classList.add('youtube')
   const iframe = document.createElement('iframe')
   iframe.title = 'YouTube video player'
-  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share'
-  const params = new URLSearchParams({ enablejsapi: '1', playsinline: '1', fs: '0', origin: location.origin, start: String(start) })
+  iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share'
+  iframe.allowFullscreen = true
+  const params = new URLSearchParams({ enablejsapi: '1', playsinline: '1', origin: location.origin, start: String(start) })
   iframe.src = `https://www.youtube.com/embed/${id}?${params}`
   container.replaceChildren(iframe)
   const controls = document.createElement('div')

@@ -20,7 +20,7 @@ let demoTracks
 let worker
 
 for (const element of document.querySelectorAll('[data-icon]')) addIcon(element, element.dataset.icon)
-const fullscreen = setupFullscreen($('watch-player'), $('fullscreen'))
+const fullscreen = setupFullscreen($('watch-player'), $('fullscreen'), () => state.player?.enterFullscreen?.())
 if (browserTranslation) $('provider').querySelector('[value="deepl"]').remove()
 for (const button of document.querySelectorAll('[data-close]')) {
   button.addEventListener('click', () => button.closest('dialog').close())
@@ -171,6 +171,13 @@ function renderTiming() {
   $('later').disabled = !(state.original || state.translation) || state.offsetMs >= 60000
 }
 
+function syncPlayerSubtitles() {
+  const tracks = []
+  if (state.original && state.mode !== 'translation') tracks.push(state.original.track)
+  if (state.translation && state.mode !== 'original') tracks.push(state.translation.track)
+  state.player?.setSubtitles?.(tracks, state.offsetMs)
+}
+
 function render() {
   for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode))
   $('original-name').textContent = state.original?.name ?? 'No original track loaded'
@@ -179,6 +186,7 @@ function render() {
   renderJobActions()
   renderTranscript()
   refreshScene(state.timeMs, true)
+  syncPlayerSubtitles()
 }
 
 function abandonJob() {
@@ -219,6 +227,8 @@ function openVideo(video) {
   state.player?.destroy()
   state.player = null
   state.video = video
+  fullscreen.setSource(video.kind)
+  $('youtube-fullscreen-note').hidden = video.kind !== 'youtube'
   state.timeMs = (video.start ?? 0) * 1000
   $('video-title').textContent = video.title
   $('video-title').title = video.title
@@ -288,6 +298,7 @@ function adjustOffset(amount) {
   state.offsetMs = amount === 0 ? 0 : Math.min(60000, Math.max(-60000, state.offsetMs + amount))
   renderTiming()
   refreshScene(state.timeMs, true)
+  syncPlayerSubtitles()
 }
 
 const sources = {

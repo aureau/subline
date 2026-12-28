@@ -90,6 +90,7 @@ main.shell { padding-block: 41px 54px; }
 .media.youtube { min-height: 200px; }
 .media video, .media iframe { width: 100%; height: 100%; display: block; border: 0; }
 .media video { position: absolute; inset: 0; object-fit: contain; }
+.media video::cue { color: #fff; background-color: #0009; text-shadow: 0 1px 3px #000; }
 .media-video-controls { position: absolute; inset: auto 0 0; display: flex; align-items: center; gap: 9px; padding: 12px 13px 7px; background: linear-gradient(transparent, #121310c9 68%, #121310e8); }
 .media-video-controls .icon-button { flex: 0 0 44px; }
 .media-video-controls .icon-button:hover { background: #ffffff26; }
@@ -110,6 +111,7 @@ main.shell { padding-block: 41px 54px; }
 .target-caption .language-badge { background: var(--quiet); color: #59564e; }
 .caption-empty { font-size: 14px; color: var(--muted); }
 .caption-empty a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font-weight: 650; text-underline-offset: 3px; }
+.fullscreen-note { color: var(--muted); font-size: 12px; line-height: 1.4; }
 
 .watch-fullscreen { overflow: hidden; }
 .fullscreen-player {
@@ -135,6 +137,7 @@ main.shell { padding-block: 41px 54px; }
 .fullscreen-player .media.youtube { min-height: 200px; }
 .fullscreen-player:has(.media.youtube) { grid-template-rows: auto minmax(200px, 1fr) auto; }
 .fullscreen-player .caption-display { min-height: 74px; padding: 8px max(14px, 2vw); max-height: 32dvh; overflow: auto; align-content: safe center; }
+.fullscreen-player .fullscreen-note { display: none; }
 .fullscreen-player .media-error { padding: 4px 12px; }
 
 .transcript-card { position: relative; display: flex; flex-direction: column; }

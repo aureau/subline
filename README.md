@@ -6,7 +6,9 @@ Watch a local video or an embeddable YouTube video with synchronized original an
 
 Use [Subline on GitHub Pages](https://aureau.github.io/subline/). The hosted app translates Spanish into English in the browser. The first translation downloads about 120 MB of model files. Your local video and subtitle text stay on the device.
 
-Tap the **fullscreen** button next to **Dual** to expand the player and its subtitles together. Browsers that support native page fullscreen use it. On other browsers the player fills the available viewport.
+For a local video or the demo, tap **Fullscreen** next to **Dual**. The browser's native video player puts your selected subtitles over the picture, including both languages in Dual. The fullscreen player lists them as **Subline subtitles**.
+
+For an embedded YouTube video, use YouTube's own fullscreen button for its built-in captions. Use Subline's **Expand player and subtitles** button to keep imported tracks visible below the embed. [YouTube’s embedded player requirements](https://developers.google.com/youtube/terms/required-minimum-functionality#overlays-and-frames)
 
 ## Run the local server
 

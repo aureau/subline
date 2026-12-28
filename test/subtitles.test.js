@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { activeCues, contextFor, createTrack, parseSubtitles, parseTranscript, toSrt, transcriptRows } from '../public/subtitles.js'
+import { activeCues, contextFor, createTrack, nativeCaptionCues, parseSubtitles, parseTranscript, toSrt, transcriptRows } from '../public/subtitles.js'
 import { parseYouTubeLink } from '../public/player.js'
 
 test('imports SRT with BOM, mixed labels, line breaks, and exact cue edges', () => {
@@ -42,6 +42,20 @@ test('aligns separately timed tracks and preserves translation-only cues', () =>
   assert.equal(rows[1].translations[0].text, 'Two')
   assert.equal(rows[2].translations[0].text, 'Three')
   assert.equal(activeCues(translation, 420)[0].text, 'Two')
+})
+
+test('creates one native caption with both lines only for the duration of their overlap', () => {
+  const original = createTrack([{ startMs: 100, endMs: 1800, text: 'Hola' }])
+  const translation = createTrack([
+    { startMs: 600, endMs: 2000, text: 'Hello' },
+    { startMs: 2700, endMs: 3300, text: 'Goodbye' },
+  ])
+  assert.deepEqual(nativeCaptionCues([original, translation], -200), [
+    { startMs: 0, endMs: 400, text: 'Hola' },
+    { startMs: 400, endMs: 1600, text: 'Hola\nHello' },
+    { startMs: 1600, endMs: 1800, text: 'Hello' },
+    { startMs: 2500, endMs: 3100, text: 'Goodbye' },
+  ])
 })
 
 test('exports SRT with padding, offsets, and skipped negative cues', () => {

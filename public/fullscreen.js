@@ -1,9 +1,17 @@
 import { addIcon } from './icons.js'
 
-export function setupFullscreen(player, button) {
+export function setupFullscreen(player, button, openVideoFullscreen) {
   const background = document.querySelectorAll('.site-header, .intro, .transcript-card, .tracks-card')
   let active = false
   let native = false
+  let isYouTube = false
+
+  function updateButton() {
+    const label = active ? 'Exit expanded view' : isYouTube ? 'Expand player and subtitles' : 'Enter fullscreen'
+    button.setAttribute('aria-label', label)
+    button.title = label
+    addIcon(button, active ? 'shrink' : 'fullscreen')
+  }
 
   function showFullscreen(show) {
     active = show
@@ -17,10 +25,7 @@ export function setupFullscreen(player, button) {
       player.removeAttribute('aria-modal')
     }
     for (const element of background) element.inert = show
-    const label = show ? 'Exit fullscreen' : 'Enter fullscreen'
-    button.setAttribute('aria-label', label)
-    button.title = label
-    addIcon(button, show ? 'shrink' : 'fullscreen')
+    updateButton()
     button.focus({ preventScroll: true })
   }
 
@@ -38,6 +43,7 @@ export function setupFullscreen(player, button) {
 
   button.addEventListener('click', async () => {
     if (active) return exit()
+    if (!isYouTube) return openVideoFullscreen()
     showFullscreen(true)
     if (document.fullscreenEnabled && player.requestFullscreen) {
       try {
@@ -51,7 +57,7 @@ export function setupFullscreen(player, button) {
     if (document.fullscreenElement === player) {
       native = true
       if (!active) void document.exitFullscreen().catch(() => {})
-    } else if (native) {
+    } else if (native && !document.fullscreenElement) {
       native = false
       if (active) showFullscreen(false)
     }
@@ -59,5 +65,11 @@ export function setupFullscreen(player, button) {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && active && !document.fullscreenElement) void exit()
   })
-  return { exit }
+  return {
+    exit,
+    setSource(kind) {
+      isYouTube = kind === 'youtube'
+      updateButton()
+    },
+  }
 }
