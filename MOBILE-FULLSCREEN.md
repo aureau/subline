@@ -28,6 +28,8 @@ For the web app, use YouTube's caption menu for English or Auto-translate where 
 3. Choose **Add an English line → Preload YouTube English** to read a timed track or open and read YouTube's transcript panel where available. If English is only available through Auto-translate in playback, choose **Translate Spanish SRT** to generate an English track on the device. The model downloads on first use (about 120 MB), and Subline adds the track when the whole file is ready. You can also paste a timestamped English transcript or load an English SRT alongside the original.
 4. To reuse YouTube's on-screen captions during playback, turn on English and choose **Mirror live captions → Use YouTube English**. Live English depends on YouTube continuing to update its caption layer in fullscreen. Pasted and borrowed English follow the video clock, while a translated copy of the original SRT shifts with it.
 
+Subline saves both tracks and their timing in Userscripts when you generate, preload, paste, or import timed English. Reopen the same video in Safari with that Userscripts installation to resume with the saved tracks. Use **Forget saved subtitles** in the Subline menu to remove the saved copy for the current video.
+
 Sublang also looks up transcripts automatically, saves timing maps, offers individual line translation with DeepL, and provides caption layout controls. The userscript uses Safari's native caption rendering in fullscreen.
 
 ## Test the Safari prototype

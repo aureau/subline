@@ -2,9 +2,11 @@ import { formatClock } from '../public/subtitles.js'
 import { readSubtitleFields, subtitleFileTypes } from './import-fields.js'
 import {
   adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadNativeCaptions,
-  resetNativeSync, resyncToPlayhead, resyncToTranscript, stopVideoEnglish, useGeneratedEnglish, useOpenEnglishTranscript,
+  resetNativeSync, restoreNativeCaptions, resyncToPlayhead, resyncToTranscript, stopVideoEnglish,
+  useGeneratedEnglish, useOpenEnglishTranscript,
   useTranslatedTranscript, useVideoEnglish,
 } from './native-captions.js'
+import { forgetCaptions, getSavedCaptions, saveCaptions, snapshotCaptions } from './saved-captions.js'
 import { translateSpanishSrt } from './translate-srt.js'
 import captionsCSS from './resources/captions.css'
 
@@ -32,6 +34,10 @@ function disclosure(title, ...contents) {
 }
 
 function captionControls(status, dialog, launch) {
+  let saved
+  let pendingSave
+  let storageEpoch = 0
+
   function act(handler) {
     return () => {
       try {
@@ -49,6 +55,86 @@ function captionControls(status, dialog, launch) {
     return control
   }
 
+  const savedStatus = element('p')
+  savedStatus.setAttribute('role', 'status')
+  const forget = button('Forget saved subtitles', () => { void forgetSaved() })
+  forget.hidden = true
+
+  function showSaved(message) {
+    savedStatus.textContent = message
+    forget.hidden = !saved
+  }
+
+  async function remember(entry, active) {
+    const epoch = storageEpoch
+    const request = { entry, active }
+    pendingSave = request
+    try {
+      await saveCaptions(entry)
+      if (epoch === storageEpoch && entry.videoId === currentVideoId()) {
+        saved = request
+        showSaved('Saved both tracks and their timing on this device.')
+      }
+    } catch (error) {
+      if (epoch === storageEpoch && pendingSave === request && entry.videoId === currentVideoId()) {
+        showSaved(`Couldn’t save subtitles. ${error.message}`)
+      }
+    } finally {
+      if (pendingSave === request) pendingSave = null
+    }
+  }
+
+  function saveCurrent(active) {
+    const entry = active && snapshotCaptions(active)
+    if (entry) void remember(entry, active)
+  }
+
+  function saveTiming() {
+    const existing = pendingSave ?? saved
+    const active = currentCaptionSession()
+    if (!active || existing?.active !== active) return
+    void remember({ ...existing.entry, offsetMs: active.offsetMs, alignment: active.alignment ?? null }, active)
+  }
+
+  async function restoreForVideo(videoId) {
+    const epoch = ++storageEpoch
+    saved = pendingSave = null
+    showSaved('')
+    if (!videoId) return
+    try {
+      const entry = await getSavedCaptions(videoId)
+      if (!entry || epoch !== storageEpoch || videoId !== currentVideoId() || pendingSave || saved) return
+      saved = { entry, active: null }
+      if (!currentCaptionSession()) {
+        saved.active = restoreNativeCaptions(entry)
+        launch.textContent = 'Subline · Restored'
+      }
+      showSaved(saved.active ? 'Restored saved subtitles for this video.' : 'This video has saved subtitles.')
+    } catch (error) {
+      if (epoch === storageEpoch && videoId === currentVideoId() && !pendingSave) showSaved(error.message)
+    }
+  }
+
+  async function forgetSaved() {
+    const previous = saved
+    if (!previous) return
+    const videoId = previous.entry.videoId
+    const epoch = ++storageEpoch
+    saved = pendingSave = null
+    showSaved('')
+    try {
+      await forgetCaptions(videoId)
+      if (epoch === storageEpoch && videoId === currentVideoId() && !saved && !pendingSave) {
+        showSaved('Removed the saved copy for this video.')
+      }
+    } catch (error) {
+      if (epoch === storageEpoch && videoId === currentVideoId() && !saved && !pendingSave) {
+        saved = previous
+        showSaved(`Couldn’t remove saved subtitles. ${error.message}`)
+      }
+    }
+  }
+
   const timing = element('div')
   const offsetLabel = element('label', 'Timing shift (seconds)')
   const offset = element('input')
@@ -63,7 +149,10 @@ function captionControls(status, dialog, launch) {
     const active = currentCaptionSession()
     try {
       if (!Number.isFinite(offsetMs)) throw new Error('Enter a timing shift in seconds.')
-      if (active) adjustNativeOffset(offsetMs)
+      if (active) {
+        adjustNativeOffset(offsetMs)
+        saveTiming()
+      }
       offset.value = String(offsetMs / 1000)
     } catch (error) {
       offset.value = String((active?.offsetMs ?? 0) / 1000)
@@ -79,7 +168,10 @@ function captionControls(status, dialog, launch) {
     button('0.1 s earlier', () => setOffset(enteredOffset() - 100)),
     button('0.1 s later', () => setOffset(enteredOffset() + 100)),
     button('Reset sync', () => {
-      if (currentCaptionSession()) resetNativeSync()
+      if (currentCaptionSession()) {
+        resetNativeSync()
+        saveTiming()
+      }
       offset.value = '0'
       return 'Restored the subtitle file’s timing.'
     }),
@@ -97,6 +189,7 @@ function captionControls(status, dialog, launch) {
   lineLabel.htmlFor = lines.id
   const match = button('Match to current time', () => {
     offset.value = String(resyncToPlayhead(Number(lines.value)) / 1000)
+    saveTiming()
     return 'Matched the line to the current video time.'
   })
 
@@ -131,6 +224,7 @@ function captionControls(status, dialog, launch) {
   referenceLabel.append(reference)
   const transcriptSync = disclosure('Sync from a transcript', referenceLabel, button('Sync transcript', () => {
     const matches = resyncToTranscript(reference.value)
+    saveTiming()
     offset.value = '0'
     populateLines()
     return `Synced timing using ${matches} matching lines.`
@@ -179,6 +273,7 @@ function captionControls(status, dialog, launch) {
     try {
       const count = await task(job.signal)
       job.signal.throwIfAborted()
+      saveCurrent(currentCaptionSession())
       showEnglishStatus(`Loaded ${count} timed English lines. Turn off YouTube’s captions if they’re still visible.`)
       launch.textContent = 'Subline · English ready'
     } catch (error) {
@@ -215,6 +310,7 @@ function captionControls(status, dialog, launch) {
   const pasteEnglish = disclosure('Paste English transcript', englishLabel, button('Use English transcript', () => {
     englishJob?.abort()
     useTranslatedTranscript(english.value)
+    saveCurrent(currentCaptionSession())
     showEnglishStatus('English transcript added. Turn off YouTube’s captions if they’re still visible.')
     launch.textContent = 'Subline · English ready'
   }))
@@ -237,7 +333,7 @@ function captionControls(status, dialog, launch) {
       })), translateLink)
 
   return {
-    timing, resync, dual,
+    timing, resync, dual, savedStatus, forget, restoreForVideo, saveCurrent,
     open() {
       const active = currentCaptionSession()
       resync.hidden = dual.hidden = !active
@@ -287,7 +383,7 @@ function installControls() {
   const status = element('p')
   status.setAttribute('role', 'status')
   const controls = captionControls(status, dialog, launch)
-  form.append(controls.timing, controls.resync, controls.dual, status,
+  form.append(controls.timing, controls.resync, controls.dual, controls.savedStatus, controls.forget, status,
     subtitleField('original', 'Original subtitle file', true),
     subtitleField('translation', 'Translated file for dual subtitles (optional)'), actions)
   dialog.append(header, form)
@@ -333,7 +429,8 @@ function installControls() {
       const { captions, offsetMs } = await readSubtitleFields(form)
       if (currentVideoId() !== videoId) throw new Error('The video changed. Reopen Subline to load these subtitles.')
       controls.reset()
-      loadNativeCaptions(captions, offsetMs)
+      const active = loadNativeCaptions(captions, offsetMs)
+      if (active.translated) controls.saveCurrent(active)
       launch.textContent = 'Subline · Ready'
       dialog.close()
     } catch (error) {
@@ -353,6 +450,7 @@ function installControls() {
     if (dialog.open) dialog.close()
     form.reset()
     controls.reset()
+    void controls.restoreForVideo(videoId)
   }
   updateForVideo()
   setInterval(updateForVideo, 500)

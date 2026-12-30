@@ -197,13 +197,8 @@ function updateSession(changes) {
   startMirroring(active)
 }
 
-export function loadNativeCaptions(captions, offsetMs) {
-  const videoId = currentVideoId()
-  if (!videoId || !playerVideo()) throw new Error('Open a YouTube watch page and load the video first.')
+function startSession(next) {
   if (!globalThis.VTTCue) throw new Error('Safari’s native caption API is unavailable on this page.')
-  const [original, translated] = captions.map(parseSubtitles)
-  if (!original) throw new Error('Choose an original subtitle file.')
-  const next = { videoId, original, translated, offsetMs: Number.isFinite(offsetMs) ? offsetMs : 0 }
   const cues = buildCues(next)
   clearInterval(timer)
   restoreYouTubeTrack()
@@ -211,6 +206,27 @@ export function loadNativeCaptions(captions, offsetMs) {
   session = { ...next, cues }
   refreshTrack()
   timer = setInterval(refreshTrack, 500)
+  return session
+}
+
+export function loadNativeCaptions(captions, offsetMs) {
+  const videoId = currentVideoId()
+  if (!videoId || !playerVideo()) throw new Error('Open a YouTube watch page and load the video first.')
+  const [original, translated] = captions.map(parseSubtitles)
+  if (!original) throw new Error('Choose an original subtitle file.')
+  return startSession({ videoId, original, translated, offsetMs: Number.isFinite(offsetMs) ? offsetMs : 0 })
+}
+
+export function restoreNativeCaptions(saved) {
+  if (saved.videoId !== currentVideoId()) return null
+  const english = createTrack(saved.english)
+  return startSession({
+    videoId: saved.videoId,
+    original: createTrack(saved.original),
+    ...(saved.englishOnVideoClock ? { videoTranslation: english } : { generatedEnglish: english }),
+    alignment: saved.alignment,
+    offsetMs: saved.offsetMs,
+  })
 }
 
 export function adjustNativeOffset(offsetMs) {
