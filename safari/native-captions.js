@@ -219,6 +219,13 @@ export function loadNativeCaptions(captions, offsetMs) {
   return startSession({ videoId, original, translated, offsetMs: Number.isFinite(offsetMs) ? offsetMs : 0 })
 }
 
+export function loadGeneratedSpanish(videoId, srt) {
+  if (videoId !== currentVideoId()) throw new Error('The video changed. Reopen it to load the Spanish SRT.')
+  const original = parseSubtitles(srt)
+  const videoTranslation = currentCaptionSession()?.videoTranslation
+  return startSession({ videoId, original, videoTranslation, offsetMs: 0 })
+}
+
 export function restoreNativeCaptions(saved) {
   if (saved.videoId !== currentVideoId()) return null
   const english = saved.english ? createTrack(saved.english) : null

@@ -1,13 +1,14 @@
 import { formatClock } from '../public/subtitles.js'
 import { readSubtitleFields, subtitleFileTypes } from './import-fields.js'
 import {
-  adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadNativeCaptions, preloadSpanishCaptions,
-  resetNativeSync, restoreNativeCaptions, resyncToPlayhead, resyncToTranscript, stopVideoEnglish,
+  adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadGeneratedSpanish, loadNativeCaptions,
+  preloadSpanishCaptions, resetNativeSync, restoreNativeCaptions, resyncToPlayhead, resyncToTranscript, stopVideoEnglish,
   useGeneratedEnglish, useOpenEnglishTranscript,
   useTranslatedTranscript, useVideoEnglish,
 } from './native-captions.js'
 import { forgetCaptions, getSavedCaptions, saveCaptions, snapshotCaptions } from './saved-captions.js'
 import { translateSpanishSrt } from './translate-srt.js'
+import { forgetWorkerJob, generateSpanishSrt, pendingWorkerJob } from './worker-transcription.js'
 import captionsCSS from './resources/captions.css'
 
 function element(tag, text = '') {
@@ -17,14 +18,32 @@ function element(tag, text = '') {
 }
 
 function subtitleField(id, title, required = false) {
-  const label = element('label', title)
+  const label = element('label')
+  label.className = 'file-field'
   const input = element('input')
   input.id = id
   input.type = 'file'
   input.accept = subtitleFileTypes
   input.required = required
-  label.append(input)
-  return label
+  input.setAttribute('aria-label', title)
+  const copy = element('span')
+  copy.className = 'file-copy'
+  const name = element('span')
+  name.className = 'file-name'
+  name.hidden = true
+  const action = element('span', 'Choose file')
+  action.className = 'file-action'
+  action.setAttribute('aria-hidden', 'true')
+  copy.append(element('span', required ? 'Original subtitles' : 'Second track (optional)'), name)
+  label.append(input, copy, action)
+  function updateFile() {
+    const file = input.files[0]
+    name.textContent = file?.name ?? ''
+    name.hidden = !file
+    action.textContent = file ? 'Change' : 'Choose file'
+  }
+  input.addEventListener('change', updateFile)
+  return { label, updateFile }
 }
 
 function disclosure(title, ...contents) {
@@ -77,10 +96,12 @@ function captionControls(status, dialog, launch) {
           ? 'Saved both tracks and their timing on this device.'
           : 'Saved Spanish subtitles and their timing on this device.')
       }
+      return true
     } catch (error) {
       if (epoch === storageEpoch && pendingSave === request && entry.videoId === currentVideoId()) {
         showSaved(`Couldn’t save subtitles. ${error.message}`)
       }
+      return false
     } finally {
       if (pendingSave === request) pendingSave = null
     }
@@ -94,7 +115,7 @@ function captionControls(status, dialog, launch) {
       showSaved('This video still has a saved bilingual copy.')
       return
     }
-    void remember(entry, active)
+    return remember(entry, active)
   }
 
   function saveTiming() {
@@ -131,6 +152,8 @@ function captionControls(status, dialog, launch) {
     saved = pendingSave = null
     showSaved('')
     try {
+      const jobId = await pendingWorkerJob(videoId)
+      if (jobId) await forgetWorkerJob(videoId, jobId)
       await forgetCaptions(videoId)
       if (epoch === storageEpoch && videoId === currentVideoId() && !saved && !pendingSave) {
         showSaved('Removed the saved copy for this video.')
@@ -384,23 +407,28 @@ function installControls() {
   load.type = 'submit'
   const spanish = element('button', 'Load YouTube Spanish')
   spanish.type = 'button'
+  const generate = element('button', 'Generate Spanish SRT')
+  generate.type = 'button'
   const close = element('button', 'Close')
   close.type = 'button'
   header.append(title, close)
   const actions = element('div')
   actions.className = 'actions'
-  actions.append(load, spanish)
+  actions.append(load, spanish, generate)
   const status = element('p')
   status.setAttribute('role', 'status')
+  const workerStatus = element('p')
+  workerStatus.setAttribute('role', 'status')
   const controls = captionControls(status, dialog, launch)
+  const originalFile = subtitleField('original', 'Original subtitle file', true)
+  const translatedFile = subtitleField('translation', 'Translated file for dual subtitles (optional)')
   form.append(controls.timing, controls.resync, controls.dual, controls.savedStatus, controls.forget, status,
-    subtitleField('original', 'Original subtitle file', true),
-    subtitleField('translation', 'Translated file for dual subtitles (optional)'), actions)
+    originalFile.label, translatedFile.label, actions, workerStatus)
   dialog.append(header, form)
   const style = element('style', `
     dialog { box-sizing: border-box; width: min(92vw, 390px); max-height: 88dvh; overflow: auto;
       border: 1px solid #b4afab; border-radius: 16px; padding: 20px; color: #202022; background: #faf8f5;
-      font: 16px system-ui; color-scheme: light; }
+      font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color-scheme: light; }
     dialog::backdrop { background: #17141bb0; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     h2 { margin: 0; font-size: 21px; }
@@ -408,7 +436,18 @@ function installControls() {
     input, select, textarea { display: block; box-sizing: border-box; max-width: 100%; min-height: 44px; margin-top: 5px; font: inherit; }
     select, textarea, input[type=search] { width: 100%; }
     input[type=number] { width: 8em; }
-    button { min-height: 44px; border: 1px solid #b4afab; border-radius: 9px; padding: 0 12px; font: 600 15px system-ui; }
+    .file-field { position: relative; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; min-height: 48px; border: 1px solid #d4cdc7; border-radius: 10px; padding: 5px 8px 5px 12px;
+      background: #fff; cursor: pointer; font-size: 14px; }
+    .file-field:focus-within { outline: 2px solid #883b2b; outline-offset: 2px; }
+    .file-field input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+    .file-copy { display: grid; gap: 2px; min-width: 0; font-weight: 600; }
+    .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #524943; font-size: 13px; font-weight: 400; }
+    .file-action { flex-shrink: 0; padding: 8px 10px; border-radius: 7px; background: #f3e8e1; color: #672c21;
+      font-weight: 600; }
+    button { min-height: 44px; border: 1px solid #d4cdc7; border-radius: 9px; padding: 0 12px;
+      background: #f4ede7; color: #382d27; font: inherit; font-size: 15px; font-weight: 600; }
+    button:disabled { opacity: 0.55; }
     button[type=submit] { color: #fff; background: #883b2b; }
     details { margin-top: 7px; }
     details button { margin-top: 8px; }
@@ -434,42 +473,69 @@ function installControls() {
   let spanishJob
 
   function cancelSpanishLoad() {
-    spanishJob?.abort()
+    spanishJob?.controller.abort()
     spanishJob = null
     spanish.textContent = 'Load YouTube Spanish'
+    generate.textContent = 'Generate Spanish SRT'
+    spanish.disabled = generate.disabled = false
   }
 
-  spanish.addEventListener('click', async () => {
+  async function runSpanishLoad(button, resumeId) {
+    const fromWorker = button === generate
+    const message = fromWorker ? workerStatus : status
     if (spanishJob) {
       cancelSpanishLoad()
       launch.textContent = currentCaptionSession() ? 'Subline · Ready' : 'Subline'
-      status.textContent = 'Spanish subtitle loading stopped.'
+      message.textContent = fromWorker
+        ? 'Stopped waiting. Tap Generate Spanish SRT to resume a job that already started.'
+        : 'Spanish subtitle loading stopped.'
       return
     }
 
     const videoId = currentVideoId()
     if (!videoId) return
-    const job = new AbortController()
+    const controller = new AbortController()
+    const { signal } = controller
+    const job = { controller }
     spanishJob = job
-    spanish.textContent = 'Cancel Spanish load'
+    button.textContent = fromWorker ? 'Stop waiting for SRT' : 'Cancel Spanish load'
+    spanish.disabled = fromWorker
+    generate.disabled = !fromWorker
     launch.textContent = 'Subline · Loading Spanish'
-    dialog.close()
+    if (fromWorker) workerStatus.textContent = resumeId ? 'Resuming the transcription job…' : 'Checking the transcription Worker…'
+    else dialog.close()
     try {
-      const active = await preloadSpanishCaptions(videoId, job.signal)
-      job.signal.throwIfAborted()
+      let active
+      let workerJobId
+      if (fromWorker) {
+        const result = await generateSpanishSrt(videoId, signal, (progress) => { workerStatus.textContent = progress }, resumeId)
+        signal.throwIfAborted()
+        if (videoId !== currentVideoId()) return
+        active = loadGeneratedSpanish(videoId, result.srt)
+        workerJobId = result.jobId
+      } else {
+        active = await preloadSpanishCaptions(videoId, signal)
+      }
+      signal.throwIfAborted()
       controls.reset()
-      controls.saveCurrent(active, true)
+      const saved = await controls.saveCurrent(active, true)
+      if (workerJobId && saved) await forgetWorkerJob(videoId, workerJobId).catch(() => {})
+      if (signal.aborted || videoId !== currentVideoId()) return
+      workerStatus.textContent = fromWorker ? 'Generated Spanish SRT loaded.' : ''
       launch.textContent = 'Subline · Spanish ready'
       if (dialog.open) dialog.close()
     } catch (error) {
-      if (job.signal.aborted || videoId !== currentVideoId()) return
-      launch.textContent = currentCaptionSession() ? 'Subline · Ready' : 'Subline'
-      status.textContent = error.message
-      if (!dialog.open) dialog.showModal()
+      if (signal.aborted || videoId !== currentVideoId()) return
+      launch.textContent = resumeId ? 'Subline · Check SRT' : currentCaptionSession() ? 'Subline · Ready' : 'Subline'
+      message.textContent = error.message
+      if (!resumeId && !dialog.open) dialog.showModal()
     } finally {
       if (spanishJob === job) cancelSpanishLoad()
     }
-  })
+  }
+
+  spanish.addEventListener('click', () => { void runSpanishLoad(spanish) })
+  generate.addEventListener('click', () => { void runSpanishLoad(generate) })
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
     cancelSpanishLoad()
@@ -480,7 +546,7 @@ function installControls() {
       if (currentVideoId() !== videoId) throw new Error('The video changed. Reopen Subline to load these subtitles.')
       controls.reset()
       const active = loadNativeCaptions(captions, offsetMs)
-      if (active.translated) controls.saveCurrent(active)
+      if (active.translated) void controls.saveCurrent(active)
       launch.textContent = 'Subline · Ready'
       dialog.close()
     } catch (error) {
@@ -491,6 +557,15 @@ function installControls() {
   })
 
   let lastVideoId
+  async function restoreVideo(videoId) {
+    await controls.restoreForVideo(videoId)
+    if (!videoId || videoId !== currentVideoId() || currentCaptionSession() || spanishJob || load.disabled) return
+    const pendingId = await pendingWorkerJob(videoId).catch(() => null)
+    if (pendingId && videoId === currentVideoId() && !currentCaptionSession() && !spanishJob && !load.disabled) {
+      await runSpanishLoad(generate, pendingId)
+    }
+  }
+
   function updateForVideo() {
     const videoId = currentVideoId()
     if (videoId === lastVideoId) return
@@ -500,8 +575,11 @@ function installControls() {
     launch.textContent = 'Subline'
     if (dialog.open) dialog.close()
     form.reset()
+    originalFile.updateFile()
+    translatedFile.updateFile()
+    workerStatus.textContent = ''
     controls.reset()
-    void controls.restoreForVideo(videoId)
+    void restoreVideo(videoId)
   }
   updateForVideo()
   setInterval(updateForVideo, 500)
