@@ -1,9 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Subline Fullscreen Test",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Try local SRT subtitles in the native fullscreen player on the YouTube watch page.",
-  "icons": { "64": "icon.png" },
+  "icons": {
+    "48": "icons/icon-48.png",
+    "64": "icon.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png",
+    "256": "icons/icon-256.png",
+    "512": "icons/icon-512.png"
+  },
   "permissions": ["activeTab"],
   "action": {
     "default_title": "Subline Fullscreen Test",
@@ -13,6 +20,7 @@
     {
       "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*", "https://youtube.com/*"],
       "js": ["content.js"],
+      "css": ["captions.css"],
       "run_at": "document_idle"
     }
   ]

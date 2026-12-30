@@ -2,6 +2,7 @@ import { cp, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import { buildUserscript } from './build-userscript.mjs'
 
 const requirePackage = createRequire(import.meta.url)
 const transformers = pathToFileURL(requirePackage.resolve('@huggingface/transformers'))
@@ -12,6 +13,7 @@ const site = new URL('dist/', import.meta.url)
 await cp(new URL('public/', import.meta.url), site, { recursive: true })
 await mkdir(browserLibrary, { recursive: true })
 await Promise.all([
+  buildUserscript(new URL('subline.user.js', site)),
   build({
     entryPoints: [fileURLToPath(new URL('public/browser-translation.js', import.meta.url))],
     outfile: fileURLToPath(new URL('browser-translation.js', site)),

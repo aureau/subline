@@ -1,0 +1,12 @@
+video::cue(.subline-original) {
+  color: #fff;
+  background-color: rgb(21 20 28 / 75%);
+  text-shadow: 0 1px 3px #000;
+}
+
+video::cue(.subline-translation) {
+  color: #eeeaf4;
+  background-color: rgb(21 20 28 / 75%);
+  text-shadow: 0 1px 3px #000;
+  font-size: 0.88em;
+}

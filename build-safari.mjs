@@ -1,6 +1,7 @@
 import { copyFile, cp } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { buildUserscript } from './build-userscript.mjs'
 
 const output = new URL('dist-safari/', import.meta.url)
 await cp(new URL('safari/resources/', import.meta.url), output, { recursive: true })
@@ -15,3 +16,5 @@ await build({
   format: 'iife',
   target: 'safari16',
 })
+
+await buildUserscript(new URL('dist-userscript/subline.user.js', import.meta.url))
