@@ -2,7 +2,8 @@ import { formatClock } from '../public/subtitles.js'
 import { readSubtitleFields, subtitleFileTypes } from './import-fields.js'
 import {
   adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadNativeCaptions,
-  resetNativeSync, resyncToPlayhead, resyncToTranscript, useTranslatedTranscript, useVideoEnglish,
+  resetNativeSync, resyncToPlayhead, resyncToTranscript, stopVideoEnglish, useOpenEnglishTranscript,
+  useTranslatedTranscript, useVideoEnglish,
 } from './native-captions.js'
 import captionsCSS from './resources/captions.css'
 
@@ -142,28 +143,49 @@ function captionControls(status) {
   const english = element('textarea')
   english.rows = 3
   englishLabel.append(english)
+  const englishStatus = element('p')
+  englishStatus.setAttribute('role', 'status')
+  const englishStop = button('Clear added English', () => {
+    stopVideoEnglish()
+    englishStatus.textContent = ''
+    englishStop.hidden = true
+  })
+
+  function showEnglishStatus(message) {
+    englishStatus.textContent = message
+    englishStop.hidden = false
+  }
+
   const pasteEnglish = disclosure('Paste English transcript', englishLabel, button('Use English transcript', () => {
     useTranslatedTranscript(english.value)
-    return 'English transcript added below the original subtitles.'
+    showEnglishStatus('English transcript added. Turn off YouTube’s captions if they’re still visible.')
   }))
   const dual = disclosure('Add an English line',
-    element('p', 'Turn on English captions in YouTube first.'),
+    element('p', 'Select English in YouTube’s caption menu and keep captions on for live English.'),
     button('Use YouTube English', () => {
-      useVideoEnglish()
-      return 'Available YouTube English captions added below the original subtitles.'
-    }), pasteEnglish)
+      showEnglishStatus(useVideoEnglish(showEnglishStatus))
+    }), englishStatus, englishStop,
+    disclosure('Use an English transcript', element('p', 'Open Show transcript in YouTube and select English there if available.'),
+      button('Load open transcript', () => {
+        const count = useOpenEnglishTranscript()
+        showEnglishStatus(`Loaded ${count} lines. Turn off YouTube’s captions if they’re still visible.`)
+      }), pasteEnglish))
 
-  const details = [resync, dual, transcriptSync, pasteEnglish]
   return {
     timing, resync, dual,
     open() {
       const active = currentCaptionSession()
       resync.hidden = dual.hidden = !active
+      englishStop.hidden = !active?.mirrorEnglish && !active?.videoTranslation
+      if (englishStop.hidden) englishStatus.textContent = ''
       if (active) offset.value = String(active.offsetMs / 1000)
       if (resync.open) populateLines()
     },
     reset() {
-      for (const section of details) section.open = false
+      for (const section of [resync, dual, ...resync.querySelectorAll('details'), ...dual.querySelectorAll('details')]) {
+        section.open = false
+      }
+      englishStatus.textContent = ''
     },
   }
 }
@@ -223,6 +245,7 @@ function installControls() {
     details p { margin: 0; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
     [role=status]:empty { display: none; }
+    details [role=status]:not(:empty) { margin-top: 8px; }
   `)
   shadow.append(style, launch, dialog)
   document.body.append(host)

@@ -1,7 +1,10 @@
 import { alignSubtitleTrack, fitSubtitleAlignment } from '../public/alignment.js'
 import { createTrack, nativeCaptionCues, parseSubtitles, parseTranscript } from '../public/subtitles.js'
+import { mirrorYouTubeCaptions, readOpenYouTubeTranscript } from './youtube-captions.js'
 
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+const englishTrackLoaded = 'YouTube English track loaded below the original subtitles.'
+const englishMirrored = 'YouTube English is showing below the original when the lines overlap.'
 const nativeTracks = new WeakMap()
 let session
 let timer
@@ -20,6 +23,8 @@ export function currentVideoTimeMs() {
 }
 
 function clearTrack() {
+  session?.stopMirroring?.()
+  if (session) session.stopMirroring = null
   if (!session?.track) return
   session.track.mode = 'disabled'
   session.video.removeEventListener('webkitbeginfullscreen', showFullscreenCaptions)
@@ -31,17 +36,21 @@ function showFullscreenCaptions() {
   if (session?.track) session.track.mode = 'showing'
 }
 
+function makeNativeCue(cue) {
+  const caption = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, cue.text)
+  caption.align = 'center'
+  caption.size = 90
+  return caption
+}
+
 function writeCues(track, cues, mode = 'showing') {
   track.mode = 'hidden'
   const previousCues = track.cues
   while (previousCues?.length) track.removeCue(previousCues[previousCues.length - 1])
-  for (const cue of cues) {
-    const caption = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, cue.text)
-    caption.align = 'center'
-    caption.size = 90
-    track.addCue(caption)
-  }
+  const nativeCues = cues.map(makeNativeCue)
+  for (const cue of nativeCues) track.addCue(cue)
   track.mode = mode
+  return nativeCues
 }
 
 function restoreYouTubeTrack() {
@@ -67,10 +76,11 @@ function refreshTrack() {
   clearTrack()
   const track = nativeTracks.get(video) ?? video.addTextTrack('subtitles', 'Subline subtitles')
   nativeTracks.set(video, track)
-  writeCues(track, session.cues)
+  session.nativeCues = writeCues(track, session.cues)
   session.video = video
   session.track = track
   video.addEventListener('webkitbeginfullscreen', showFullscreenCaptions)
+  startMirroring(session)
 }
 
 export function currentCaptionSession() {
@@ -83,17 +93,19 @@ function getSession() {
   return active
 }
 
-function styledTrack(track, style) {
-  return createTrack(track.cues.map((cue) => {
-    const text = cue.text.replace(/[&<>]/g, (character) => escaped[character])
-    return { ...cue, text: `<c.${style}>${text}</c>` }
-  }))
+function styledCue(cue, style) {
+  const text = cue.text.replace(/[&<>]/g, (character) => escaped[character])
+  return { ...cue, text: `<c.${style}>${text}</c>` }
 }
 
-function buildCues({ original, translated, videoTranslation, alignment, offsetMs }) {
+function styledTrack(track, style) {
+  return createTrack(track.cues.map((cue) => styledCue(cue, style)))
+}
+
+function buildCues({ original, translated, videoTranslation, mirrorEnglish, alignment, offsetMs }) {
   const clock = { rate: alignment?.rate ?? 1, shiftMs: (alignment?.shiftMs ?? 0) + offsetMs }
   const source = alignSubtitleTrack(original, clock)
-  const target = videoTranslation ?? (translated && alignSubtitleTrack(translated, clock))
+  const target = !mirrorEnglish && (videoTranslation ?? (translated && alignSubtitleTrack(translated, clock)))
   const tracks = [styledTrack(source, 'subline-original')]
   if (target) tracks.push(styledTrack(target, 'subline-translation'))
   const cues = nativeCaptionCues(tracks)
@@ -101,15 +113,80 @@ function buildCues({ original, translated, videoTranslation, alignment, offsetMs
   return cues
 }
 
+function restoreLiveCues(active) {
+  if (!active.livePatch) return
+  for (const cue of active.livePatch.added) active.track.removeCue(cue)
+  for (const cue of active.livePatch.original) active.track.addCue(cue)
+  active.livePatch = null
+}
+
+function renderLiveCaption(active) {
+  restoreLiveCues(active)
+  const caption = active.liveCaption
+  if (!caption || active.track?.mode !== 'showing') return false
+
+  // Replace only the cues overlapping this live line. The rest stay timed on the video.
+  const original = []
+  const source = active.cues.filter((cue, index) => {
+    const overlaps = cue.startMs < caption.endMs && cue.endMs > caption.startMs
+    if (overlaps) original.push(active.nativeCues[index])
+    return overlaps
+  })
+  const english = createTrack([styledCue(caption, 'subline-translation')])
+  const added = nativeCaptionCues([createTrack(source), english]).map(makeNativeCue)
+  for (const cue of original) active.track.removeCue(cue)
+  for (const cue of added) active.track.addCue(cue)
+  active.livePatch = { added, original }
+  return true
+}
+
+function startMirroring(active) {
+  if (!active.mirrorEnglish || active.stopMirroring || !active.video) return
+  const video = active.video
+  const notify = active.mirrorEnglish
+  let received = false
+  const stopPageMirror = mirrorYouTubeCaptions(video, (caption) => {
+    if (currentCaptionSession() !== active && caption) return false
+    active.liveCaption = caption
+    const showing = renderLiveCaption(active)
+    if (showing && !received) {
+      received = true
+      notify(englishMirrored)
+    }
+    return showing
+  })
+  function tryNativeEnglish() {
+    if (currentCaptionSession() !== active) return
+    if (attachNativeEnglish(active, findEnglishTrack(video, true))) notify(englishTrackLoaded)
+  }
+  video.textTracks.addEventListener('change', tryNativeEnglish)
+  video.addEventListener('timeupdate', tryNativeEnglish)
+  active.stopMirroring = () => {
+    video.textTracks.removeEventListener('change', tryNativeEnglish)
+    video.removeEventListener('timeupdate', tryNativeEnglish)
+    stopPageMirror()
+  }
+}
+
 function updateSession(changes) {
   const active = getSession()
   const updated = { ...active, ...changes }
   const cues = buildCues(updated)
   if (active.youtubeTrack !== updated.youtubeTrack) restoreYouTubeTrack()
-  Object.assign(active, updated, { cues })
+  if (active.mirrorEnglish !== updated.mirrorEnglish) {
+    active.stopMirroring?.()
+    active.stopMirroring = null
+  }
+  restoreLiveCues(active)
+  Object.assign(active, changes, { cues })
   if (active.youtubeTrack?.mode === 'showing') active.youtubeTrack.mode = 'hidden'
-  if (active.track) writeCues(active.track, cues, active.track.mode)
-  else refreshTrack()
+  if (!active.track) {
+    refreshTrack()
+    return
+  }
+  active.nativeCues = writeCues(active.track, cues, active.track.mode)
+  renderLiveCaption(active)
+  startMirroring(active)
 }
 
 export function loadNativeCaptions(captions, offsetMs) {
@@ -155,15 +232,15 @@ export function resetNativeSync() {
   updateSession({ alignment: null, offsetMs: 0 })
 }
 
-export function useVideoEnglish() {
-  const active = getSession()
-  const video = playerVideo()
-  const tracks = Array.from(video?.textTracks ?? [])
-  const english = tracks.filter((track) => track !== active.track && track !== nativeTracks.get(video) &&
+function findEnglishTrack(video, showingOnly = false) {
+  const english = Array.from(video?.textTracks ?? []).filter((track) => track !== nativeTracks.get(video) &&
     ['subtitles', 'captions'].includes(track.kind) &&
     (/^en(?:-|$)/i.test(track.language) || /^English\b/i.test(track.label)) && track.cues?.length)
-  const youtubeTrack = english.find((track) => track.mode === 'showing') ?? english[0]
-  if (!youtubeTrack) throw new Error('Turn on English captions in YouTube and try again. If the player keeps them private, import an English SRT or paste an English transcript.')
+  return english.find((track) => track.mode === 'showing') ?? (showingOnly ? null : english[0])
+}
+
+function attachNativeEnglish(active, youtubeTrack) {
+  if (!youtubeTrack) return false
   const cues = []
   for (const cue of Array.from(youtubeTrack.cues)) {
     const startMs = Math.round(cue.startTime * 1000)
@@ -171,13 +248,34 @@ export function useVideoEnglish() {
     const text = (cue.getCueAsHTML?.().textContent ?? cue.text ?? '').trim()
     if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs && text) cues.push({ startMs, endMs, text })
   }
-  if (!cues.length) throw new Error('The English track has no timed lines available.')
+  if (!cues.length) return false
   const suppressedTrack = youtubeTrack.mode === 'showing' || youtubeTrack === active.youtubeTrack ? youtubeTrack : null
-  updateSession({ videoTranslation: createTrack(cues), youtubeTrack: suppressedTrack })
+  updateSession({ videoTranslation: createTrack(cues), youtubeTrack: suppressedTrack, mirrorEnglish: null })
   showFullscreenCaptions()
+  return true
+}
+
+export function useVideoEnglish(onCaption) {
+  const active = getSession()
+  if (attachNativeEnglish(active, findEnglishTrack(playerVideo()))) return englishTrackLoaded
+  showFullscreenCaptions()
+  updateSession({ videoTranslation: null, youtubeTrack: null, mirrorEnglish: onCaption })
+  return active.liveCaption ? englishMirrored : 'Waiting for YouTube. Keep English captions on and play until a line appears.'
 }
 
 export function useTranslatedTranscript(input) {
-  updateSession({ videoTranslation: parseTranscript(input) })
+  updateSession({ videoTranslation: parseTranscript(input), mirrorEnglish: null })
+  showFullscreenCaptions()
+}
+
+export function useOpenEnglishTranscript() {
+  const track = readOpenYouTubeTranscript()
+  updateSession({ videoTranslation: track, mirrorEnglish: null })
+  showFullscreenCaptions()
+  return track.cues.length
+}
+
+export function stopVideoEnglish() {
+  updateSession({ videoTranslation: null, youtubeTrack: null, mirrorEnglish: null })
   showFullscreenCaptions()
 }
