@@ -19,7 +19,15 @@ Opening Subline as a Home Screen web app can give the expanded view more room. N
 
 ## Translation
 
-For the web app, use YouTube's caption menu for English or Auto-translate where available. GitHub Pages uses the on-device Spanish-to-English model for translating the imported SRT. DeepL uses the existing Node backend with a user-supplied key because DeepL blocks requests directly from ordinary browser pages. The Safari test supports a second local subtitle file. Automatic YouTube translation as a native second line and native DeepL key storage are follow-up work after the fullscreen test. [YouTube caption language settings](https://support.google.com/youtube/answer/100078?hl=en&co=GENIE.Platform%3DiOS#zippy=%2Cselect-a-language) · [DeepL browser requests](https://developers.deepl.com/docs/best-practices/cors-requests)
+For the web app, use YouTube's caption menu for English or Auto-translate where available. GitHub Pages uses the on-device Spanish-to-English model for translating the imported SRT. DeepL uses the existing Node backend with a user-supplied key because DeepL blocks requests directly from ordinary browser pages. Both translators can export a timed SRT. [YouTube caption language settings](https://support.google.com/youtube/answer/100078?hl=en&co=GENIE.Platform%3DiOS#zippy=%2Cselect-a-language) · [DeepL browser requests](https://developers.deepl.com/docs/best-practices/cors-requests)
+
+## Use Subline in Userscripts
+
+1. Install the [Subline userscript](https://aureau.github.io/subline/subline.user.js), open a YouTube watch page in Safari, and load an original SRT from the **Subline** menu.
+2. Tap **0.1 s earlier** or **0.1 s later** to adjust timing immediately. To set an offset from dialogue, pause at the start of a spoken line, then open **Resync** and match the corresponding subtitle. **Sync from a transcript** can also correct timing drift with a timestamped transcript in the original language.
+3. Turn on English in YouTube and try **Add an English line → Use YouTube English**. This uses caption cues the player exposes to Safari. You can also paste a timestamped English transcript or load an English SRT alongside the original. Pasted and borrowed English follow the video clock, while a translated copy of the original SRT shifts with it.
+
+Sublang also looks up transcripts automatically, saves timing maps, offers individual line translation with DeepL, and provides caption layout controls. The userscript uses Safari's native caption rendering in fullscreen.
 
 ## Test the Safari prototype
 

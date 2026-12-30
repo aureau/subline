@@ -4,8 +4,8 @@ import { build } from 'esbuild'
 const metadata = `// ==UserScript==
 // @name         Subline Fullscreen Subtitles
 // @namespace    https://aureau.github.io/subline/
-// @version      0.1.0
-// @description  Load one or two local subtitle files into the native YouTube video.
+// @version      0.2.0
+// @description  Load and sync fullscreen subtitles on the native YouTube video.
 // @match        https://www.youtube.com/*
 // @match        https://m.youtube.com/*
 // @match        https://youtube.com/*
