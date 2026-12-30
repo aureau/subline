@@ -3,6 +3,7 @@ export const workerHealthUrl = `${workerUrl}/health`
 const jobIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
 const videoIdPattern = /^[a-z0-9_-]{11}$/i
 const jobStates = new Set(['extracting', 'queued', 'processing', 'completed', 'failed'])
+const tokenKey = 'worker-transcription-token'
 const starting = new Map()
 const pending = new Map()
 
@@ -34,7 +35,7 @@ function connectionError(message) {
   return Object.assign(new Error(message), { showWorkerStatusLink: true })
 }
 
-async function request(path, { signal, body } = {}) {
+async function request(path, { signal, body, token } = {}) {
   signal?.throwIfAborted()
   if (typeof GM === 'undefined' || typeof GM.xmlHttpRequest !== 'function') {
     throw connectionError('Update Subline in Userscripts, then allow Userscripts access to the Worker site.')
@@ -49,7 +50,13 @@ async function request(path, { signal, body } = {}) {
       responseType: 'text',
       timeout: 15000,
       ontimeout() { timedOut = true },
-      ...(body && { headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body) }),
+      ...(body && {
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token && { Authorization: `Bearer ${token}` }),
+        },
+        data: JSON.stringify(body),
+      }),
     })
     signal?.addEventListener('abort', abort, { once: true })
     const response = await xhr
@@ -82,19 +89,30 @@ function readJob(text, sourceUrl, jobId) {
   return job
 }
 
-async function startJob(videoId, sourceUrl) {
+function tokenRequired(message) {
+  return Object.assign(new Error(message), { needsWorkerToken: true })
+}
+
+async function startJob(videoId, sourceUrl, token) {
   // A submitted job can outlive the watch page. Save its ID even if polling was stopped.
-  const job = readJob(await request('/v1/jobs', { body: { url: sourceUrl } }), sourceUrl)
+  let job
+  try {
+    job = readJob(await request('/v1/jobs', { body: { url: sourceUrl }, token }), sourceUrl)
+  } catch (error) {
+    if (error.status === 401) throw tokenRequired('Enter the current Worker access token and retry.')
+    throw error
+  }
   pending.set(videoId, job.id)
   try {
     await GM.setValue(key(videoId), job.id)
   } catch {
     // The in-memory ID still allows the current tab to resume the job.
   }
+  if (token) await GM.setValue(tokenKey, token).catch(() => {})
   return job.id
 }
 
-async function startOrResume(videoId, sourceUrl, signal) {
+async function startOrResume(videoId, sourceUrl, signal, enteredToken) {
   const current = await pendingWorkerJob(videoId)
   signal.throwIfAborted()
   if (current) return current
@@ -104,11 +122,16 @@ async function startOrResume(videoId, sourceUrl, signal) {
     if (!health.extractorConfigured) {
       throw connectionError('The Worker is online and needs its audio extractor configured. Use Load YouTube Spanish when captions already exist.')
     }
+    const storedToken = health.requiresJobToken && !enteredToken ? await GM.getValue(tokenKey) : null
+    const token = health.requiresJobToken
+      ? enteredToken || (typeof storedToken === 'string' ? storedToken.trim() : '')
+      : ''
+    if (health.requiresJobToken && !token) throw tokenRequired('Enter your Worker access token to start the transcription.')
     signal.throwIfAborted()
     const alreadyStarted = pending.get(videoId)
     if (alreadyStarted) return alreadyStarted
     if (!starting.has(videoId)) {
-      const created = startJob(videoId, sourceUrl).finally(() => starting.delete(videoId))
+      const created = startJob(videoId, sourceUrl, token).finally(() => starting.delete(videoId))
       starting.set(videoId, created)
     }
   }
@@ -139,10 +162,10 @@ function statusText(job) {
     : 'Transcribing audio…'
 }
 
-export async function generateSpanishSrt(videoId, signal, onStatus, resumeId) {
+export async function generateSpanishSrt(videoId, signal, onStatus, resumeId, enteredToken = '') {
   if (!videoIdPattern.test(videoId)) throw new Error('Open a YouTube watch page first.')
   const sourceUrl = `https://www.youtube.com/watch?v=${videoId}`
-  const jobId = resumeId ?? await startOrResume(videoId, sourceUrl, signal)
+  const jobId = resumeId ?? await startOrResume(videoId, sourceUrl, signal, enteredToken.trim())
   if (!jobIdPattern.test(jobId)) throw new Error('The saved transcription job ID is invalid.')
   const path = `/v1/jobs/${jobId}`
   const deadline = Date.now() + 20 * 60 * 1000

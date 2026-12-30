@@ -34,6 +34,8 @@ For a video spoken in Spanish, **Generate Spanish SRT** submits the current watc
 
 For a Safari connection error, tap **Open Worker status**. On that page, use Safari’s **Page Menu → Manage Extensions** to allow Userscripts on the Worker’s site, then retry from YouTube. The Worker status page reports whether the audio extractor is configured. [Safari extension settings](https://support.apple.com/guide/iphone/get-extensions-iphab0432bf6/ios)
 
+When the hosted Worker requests an access token, enter the configured Worker token in Subline. Userscripts remembers the token on that device after the Worker accepts it.
+
 Subline saves both tracks and their timing in Userscripts when you generate, preload, paste, or import timed English. Reopen the same video in Safari with that Userscripts installation to resume with the saved tracks. Use **Forget saved subtitles** in the Subline menu to remove the saved copy for the current video.
 
 Sublang also looks up transcripts automatically, saves timing maps, offers individual line translation with DeepL, and provides caption layout controls. The userscript uses Safari's native caption rendering in fullscreen.

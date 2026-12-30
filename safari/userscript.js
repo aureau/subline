@@ -424,11 +424,18 @@ function installControls() {
   workerStatusLink.target = '_blank'
   workerStatusLink.rel = 'noopener noreferrer'
   workerStatusLink.hidden = true
+  const workerTokenLabel = element('label', 'Worker access token')
+  workerTokenLabel.hidden = true
+  const workerToken = element('input')
+  workerToken.type = 'password'
+  workerToken.autocomplete = 'off'
+  workerToken.spellcheck = false
+  workerTokenLabel.append(workerToken)
   const controls = captionControls(status, dialog, launch)
   const originalFile = subtitleField('original', 'Original subtitle file', true)
   const translatedFile = subtitleField('translation', 'Translated file for dual subtitles (optional)')
   form.append(controls.timing, controls.resync, controls.dual, controls.savedStatus, controls.forget, status,
-    originalFile.label, translatedFile.label, actions, workerStatus, workerStatusLink)
+    originalFile.label, translatedFile.label, workerTokenLabel, actions, workerStatus, workerStatusLink)
   dialog.append(header, form)
   const style = element('style', `
     dialog { box-sizing: border-box; width: min(92vw, 390px); max-height: 88dvh; overflow: auto;
@@ -438,6 +445,7 @@ function installControls() {
     header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     h2 { margin: 0; font-size: 21px; }
     label { display: block; margin-top: 12px; }
+    label[hidden] { display: none; }
     input, select, textarea { display: block; box-sizing: border-box; max-width: 100%; min-height: 44px; margin-top: 5px; font: inherit; }
     select, textarea, input[type=search] { width: 100%; }
     input[type=number] { width: 8em; }
@@ -515,7 +523,11 @@ function installControls() {
       let active
       let workerJobId
       if (fromWorker) {
-        const result = await generateSpanishSrt(videoId, signal, (progress) => { workerStatus.textContent = progress }, resumeId)
+        const enteredToken = workerToken.value
+        workerToken.value = ''
+        const result = await generateSpanishSrt(videoId, signal, (progress) => { workerStatus.textContent = progress },
+          resumeId, enteredToken)
+        workerTokenLabel.hidden = true
         signal.throwIfAborted()
         if (videoId !== currentVideoId()) return
         active = loadGeneratedSpanish(videoId, result.srt)
@@ -536,6 +548,9 @@ function installControls() {
       launch.textContent = resumeId ? 'Subline · Check SRT' : currentCaptionSession() ? 'Subline · Ready' : 'Subline'
       message.textContent = error.message
       workerStatusLink.hidden = !fromWorker || !error.showWorkerStatusLink
+      if (fromWorker && error.needsWorkerToken) {
+        workerTokenLabel.hidden = false
+      }
       if (!resumeId && !dialog.open) dialog.showModal()
     } finally {
       if (spanishJob === job) cancelSpanishLoad()
@@ -587,6 +602,7 @@ function installControls() {
     translatedFile.updateFile()
     workerStatus.textContent = ''
     workerStatusLink.hidden = true
+    workerTokenLabel.hidden = true
     controls.reset()
     void restoreVideo(videoId)
   }
