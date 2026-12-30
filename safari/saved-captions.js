@@ -25,12 +25,12 @@ function validCues(cues) {
     Number.isFinite(cue.endMs) && cue.endMs > cue.startMs && typeof cue.text === 'string' && cue.text.trim())
 }
 
-export function snapshotCaptions(active) {
+export function snapshotCaptions(active, includeOriginalOnly = false) {
   const english = active.videoTranslation ?? active.generatedEnglish ?? active.translated
-  if (!english || active.mirrorEnglish) return null
+  if ((!english && !includeOriginalOnly) || active.mirrorEnglish) return null
   return {
     version, videoId: active.videoId,
-    original: active.original.cues, english: english.cues, englishOnVideoClock: Boolean(active.videoTranslation),
+    original: active.original.cues, english: english?.cues ?? null, englishOnVideoClock: Boolean(active.videoTranslation),
     offsetMs: active.offsetMs, alignment: active.alignment ?? null,
   }
 }
@@ -39,7 +39,7 @@ export async function getSavedCaptions(videoId) {
   await pendingWrite
   const entry = await storage().getValue(key(videoId))
   if (!entry || entry.version !== version || entry.videoId !== videoId ||
-    !validCues(entry.original) || !validCues(entry.english) || !Number.isFinite(entry.offsetMs) ||
+    !validCues(entry.original) || (entry.english !== null && !validCues(entry.english)) || !Number.isFinite(entry.offsetMs) ||
     typeof entry.englishOnVideoClock !== 'boolean') return null
   const alignment = entry.alignment
   if (alignment !== null && (!alignment || !Number.isFinite(alignment.rate) ||

@@ -1,6 +1,8 @@
 import { alignSubtitleTrack, fitSubtitleAlignment } from '../public/alignment.js'
 import { createTrack, nativeCaptionCues, parseSubtitles, parseTranscript } from '../public/subtitles.js'
-import { mirrorYouTubeCaptions, preloadYouTubeTranscript, readOpenYouTubeTranscript } from './youtube-captions.js'
+import {
+  mirrorYouTubeCaptions, preloadYouTubeTranscript, readOpenYouTubeTranscript, youtubeCaptionLanguages,
+} from './youtube-captions.js'
 
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
 const englishTrackLoaded = 'YouTube English track loaded below the original subtitles.'
@@ -165,7 +167,7 @@ function startMirroring(active) {
   })
   function tryNativeEnglish() {
     if (currentCaptionSession() !== active) return
-    if (attachNativeEnglish(active, findEnglishTrack(video, true))) notify(englishTrackLoaded)
+    if (attachNativeEnglish(active, findSubtitleTrack(video, youtubeCaptionLanguages.english, true))) notify(englishTrackLoaded)
   }
   video.textTracks.addEventListener('change', tryNativeEnglish)
   video.addEventListener('timeupdate', tryNativeEnglish)
@@ -219,7 +221,7 @@ export function loadNativeCaptions(captions, offsetMs) {
 
 export function restoreNativeCaptions(saved) {
   if (saved.videoId !== currentVideoId()) return null
-  const english = createTrack(saved.english)
+  const english = saved.english ? createTrack(saved.english) : null
   return startSession({
     videoId: saved.videoId,
     original: createTrack(saved.original),
@@ -256,32 +258,55 @@ export function resetNativeSync() {
   updateSession({ alignment: null, offsetMs: 0 })
 }
 
-function findEnglishTrack(video, showingOnly = false) {
-  const english = Array.from(video?.textTracks ?? []).filter((track) => track !== nativeTracks.get(video) &&
+function findSubtitleTrack(video, language, showingOnly = false) {
+  const tracks = Array.from(video?.textTracks ?? []).filter((track) => track !== nativeTracks.get(video) &&
     ['subtitles', 'captions'].includes(track.kind) &&
-    (/^en(?:-|$)/i.test(track.language) || /^English\b/i.test(track.label)) && track.cues?.length)
-  return english.find((track) => track.mode === 'showing') ?? (showingOnly ? null : english[0])
+    (language.code.test(track.language) || language.label.test(track.label)) && track.cues?.length)
+  return tracks.find((track) => track.mode === 'showing') ?? (showingOnly ? null : tracks[0])
 }
 
-function attachNativeEnglish(active, youtubeTrack) {
-  if (!youtubeTrack) return false
+function readNativeTrack(track) {
   const cues = []
-  for (const cue of Array.from(youtubeTrack.cues)) {
+  for (const cue of Array.from(track.cues ?? [])) {
     const startMs = Math.round(cue.startTime * 1000)
     const endMs = Math.round(cue.endTime * 1000)
     const text = (cue.getCueAsHTML?.().textContent ?? cue.text ?? '').trim()
     if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs && text) cues.push({ startMs, endMs, text })
   }
-  if (!cues.length) return false
+  return cues.length ? createTrack(cues) : null
+}
+
+function findFullSubtitleTrack(video, language) {
+  const track = findSubtitleTrack(video, language)
+  const duration = video?.duration
+  const cues = track?.cues
+  // A rolling native track may only hold the cues close to the playhead.
+  if (!Number.isFinite(duration) || duration <= 0 || !cues?.length ||
+    cues[0].startTime > duration * 0.1 || cues[cues.length - 1].endTime < duration * 0.9) return null
+  return track
+}
+
+export async function preloadSpanishCaptions(videoId, signal) {
+  const language = youtubeCaptionLanguages.spanish
+  const native = findFullSubtitleTrack(playerVideo(), language)
+  const original = (native && readNativeTrack(native)) ?? await preloadYouTubeTranscript(signal, language)
+  signal.throwIfAborted()
+  if (videoId !== currentVideoId()) throw new Error('The video changed. Load Spanish subtitles again.')
+  return startSession({ videoId, original, offsetMs: 0 })
+}
+
+function attachNativeEnglish(active, youtubeTrack) {
+  const english = youtubeTrack && readNativeTrack(youtubeTrack)
+  if (!english) return false
   const suppressedTrack = youtubeTrack.mode === 'showing' || youtubeTrack === active.youtubeTrack ? youtubeTrack : null
-  updateSession({ videoTranslation: createTrack(cues), youtubeTrack: suppressedTrack, mirrorEnglish: null })
+  updateSession({ videoTranslation: english, youtubeTrack: suppressedTrack, mirrorEnglish: null })
   showFullscreenCaptions()
   return true
 }
 
 export function useVideoEnglish(onCaption) {
   const active = getSession()
-  if (attachNativeEnglish(active, findEnglishTrack(playerVideo()))) return englishTrackLoaded
+  if (attachNativeEnglish(active, findSubtitleTrack(playerVideo(), youtubeCaptionLanguages.english))) return englishTrackLoaded
   showFullscreenCaptions()
   updateSession({ videoTranslation: null, youtubeTrack: null, mirrorEnglish: onCaption })
   return active.liveCaption ? englishMirrored : 'Waiting for YouTube. Keep English captions on and play until a line appears.'
@@ -295,14 +320,8 @@ export function useTranslatedTranscript(input) {
 export async function useOpenEnglishTranscript(signal, automatic = false) {
   const active = getSession()
   if (automatic) {
-    const video = playerVideo()
-    const native = findEnglishTrack(video)
-    const duration = video?.duration
-    const cues = native?.cues
-    // Prefer a preloaded native track when its timing covers the video.
-    if (Number.isFinite(duration) && duration > 0 && cues?.length &&
-      cues[0].startTime <= duration * 0.1 && cues[cues.length - 1].endTime >= duration * 0.9 &&
-      attachNativeEnglish(active, native)) return cues.length
+    const native = findFullSubtitleTrack(playerVideo(), youtubeCaptionLanguages.english)
+    if (attachNativeEnglish(active, native)) return native.cues.length
   }
   const track = await (automatic ? preloadYouTubeTranscript(signal) : readOpenYouTubeTranscript(signal))
   signal.throwIfAborted()

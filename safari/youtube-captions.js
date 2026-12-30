@@ -6,7 +6,10 @@ const liveCueDurationMs = 8000
 const transcriptRow = 'transcript-segment-view-model, ytd-transcript-segment-renderer'
 const transcriptPanel = 'ytd-transcript-renderer, ytd-transcript-search-panel-renderer, [target-id*="transcript"], ytm-transcript-renderer'
 const description = 'ytd-watch-metadata, ytm-slim-video-metadata-section-renderer, ytm-expandable-video-description-body-renderer, ytm-engagement-panel'
-const englishLabel = /^English(?:\s*\([^)]*\))?$/i
+export const youtubeCaptionLanguages = {
+  english: { name: 'English', label: /^English\b/i, code: /^en(?:-|$)/i },
+  spanish: { name: 'Spanish', label: /^(?:Spanish|Español)\b/i, code: /^es(?:-|$)/i },
+}
 
 function captionText(layer) {
   if (!layer) return ''
@@ -117,43 +120,43 @@ async function openTranscript(signal) {
   show.click()
 }
 
-function panelIsEnglish(panel) {
+function hasTranscriptLanguage(panel, language) {
   const row = transcriptRows(panel)[0]?.row
   const code = panel.getAttribute('lang') ?? row?.getAttribute('lang') ?? row?.querySelector('[lang]')?.getAttribute('lang')
-  if (/^en(?:-|$)/i.test(code ?? '')) return true
-  if (findControl(panel, 'button[aria-haspopup], [role="combobox"], yt-sort-filter-sub-menu-renderer button', englishLabel)) return true
+  if (language.code.test(code ?? '')) return true
+  if (findControl(panel, 'button[aria-haspopup], [role="combobox"], yt-sort-filter-sub-menu-renderer button', language.label)) return true
   const selected = panel.querySelector('select option:checked, [role="option"][aria-selected="true"]')
-  return Boolean(selected && englishLabel.test(selected.textContent.trim()))
+  return Boolean(selected && (language.label.test(selected.textContent.trim()) || language.code.test(selected.value ?? '')))
 }
 
-async function selectEnglish(panel, signal) {
-  if (panelIsEnglish(panel)) return
+async function selectTranscriptLanguage(panel, signal, language) {
+  if (hasTranscriptLanguage(panel, language)) return true
   const sample = () => transcriptRows(panel).slice(0, 6).map(({ line }) => line).join('\n')
   const oldSample = sample()
-  const waitForEnglishRows = () => waitFor(() => {
+  const waitForNewRows = () => waitFor(() => {
     const currentSample = sample()
     return currentSample && currentSample !== oldSample
   }, signal)
   const select = panel.querySelector('select')
   const option = select && Array.from(select.options).find((choice) =>
-    !choice.disabled && (englishLabel.test(choice.textContent.trim()) || /^en(?:-|$)/i.test(choice.value)))
+    !choice.disabled && (language.label.test(choice.textContent.trim()) || language.code.test(choice.value)))
   if (option && select.getClientRects().length) {
     select.value = option.value
     select.dispatchEvent(new Event('change', { bubbles: true }))
-    if (await waitForEnglishRows()) return
+    if (await waitForNewRows()) return true
   }
   const chooser = panel.querySelector('yt-sort-filter-sub-menu-renderer button, button[aria-haspopup="listbox"], [role="combobox"]:not(select)')
   if (chooser?.getClientRects().length) {
     chooser.click()
-    const english = await waitFor(() => findControl(document, '[role="option"], [role="menuitemradio"], tp-yt-paper-item', englishLabel), signal, 1500)
-    if (english) {
-      english.click()
-      if (await waitForEnglishRows()) return
+    const option = await waitFor(() => findControl(document, '[role="option"], [role="menuitemradio"], tp-yt-paper-item', language.label), signal, 1500)
+    if (option) {
+      option.click()
+      if (await waitForNewRows()) return true
     } else if (chooser.getAttribute('aria-expanded') === 'true') {
       chooser.click()
     }
   }
-  throw new Error('YouTube did not expose an identifiable English transcript. If you see English in the transcript panel, use Load displayed English. Otherwise translate your Spanish SRT.')
+  return false
 }
 
 function scrollContainer(row) {
@@ -166,7 +169,7 @@ function scrollContainer(row) {
 
 async function collectTranscript(root, signal) {
   const entries = transcriptRows(root)
-  if (!entries.length) throw new Error('Open YouTube’s Show transcript panel and select English there first.')
+  if (!entries.length) throw new Error('Open YouTube’s Show transcript panel and keep its timestamps visible.')
   const scroller = scrollContainer(entries[0].row)
   const lines = new Set(entries.map(({ line }) => line))
   if (scroller) {
@@ -184,7 +187,7 @@ async function collectTranscript(root, signal) {
         const deadline = performance.now() + 20000
         for (let top = 0; ; top += step) {
           signal?.throwIfAborted()
-          if (performance.now() >= deadline) throw new Error('YouTube only displayed part of this transcript. Try an English SRT or translate your Spanish SRT.')
+          if (performance.now() >= deadline) throw new Error('YouTube only displayed part of this transcript. Try importing a complete SRT instead.')
           scroller.scrollTo({ top, behavior: 'instant' })
           await new Promise((resolve) => setTimeout(resolve, 80))
           for (const { line } of transcriptRows(root)) lines.add(line)
@@ -204,12 +207,16 @@ export async function readOpenYouTubeTranscript(signal) {
   return collectTranscript(start?.row.closest(transcriptPanel) ?? document, signal)
 }
 
-export async function preloadYouTubeTranscript(signal) {
+export async function preloadYouTubeTranscript(signal, language = youtubeCaptionLanguages.english) {
   if (!transcriptRows().length) await openTranscript(signal)
   const start = await waitFor(() => transcriptRows()[0], signal)
   if (!start) throw new Error('YouTube’s transcript did not load.')
   const panel = start.row.closest(transcriptPanel)
-  if (!panel) throw new Error('Choose English in the open transcript, then use Load displayed English.')
-  await selectEnglish(panel, signal)
+  if (!panel || !(await selectTranscriptLanguage(panel, signal, language))) {
+    const instructions = language === youtubeCaptionLanguages.english
+      ? 'If the open transcript is English, use Load displayed English. You can also translate your Spanish SRT.'
+      : 'Load a Spanish SRT if you have one.'
+    throw new Error(`YouTube did not expose an identifiable ${language.name} transcript. ${instructions}`)
+  }
   return collectTranscript(panel, signal)
 }

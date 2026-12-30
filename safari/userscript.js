@@ -1,7 +1,7 @@
 import { formatClock } from '../public/subtitles.js'
 import { readSubtitleFields, subtitleFileTypes } from './import-fields.js'
 import {
-  adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadNativeCaptions,
+  adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadNativeCaptions, preloadSpanishCaptions,
   resetNativeSync, restoreNativeCaptions, resyncToPlayhead, resyncToTranscript, stopVideoEnglish,
   useGeneratedEnglish, useOpenEnglishTranscript,
   useTranslatedTranscript, useVideoEnglish,
@@ -73,7 +73,9 @@ function captionControls(status, dialog, launch) {
       await saveCaptions(entry)
       if (epoch === storageEpoch && entry.videoId === currentVideoId()) {
         saved = request
-        showSaved('Saved both tracks and their timing on this device.')
+        showSaved(entry.english
+          ? 'Saved both tracks and their timing on this device.'
+          : 'Saved Spanish subtitles and their timing on this device.')
       }
     } catch (error) {
       if (epoch === storageEpoch && pendingSave === request && entry.videoId === currentVideoId()) {
@@ -84,9 +86,15 @@ function captionControls(status, dialog, launch) {
     }
   }
 
-  function saveCurrent(active) {
-    const entry = active && snapshotCaptions(active)
-    if (entry) void remember(entry, active)
+  function saveCurrent(active, includeOriginalOnly = false) {
+    const entry = active && snapshotCaptions(active, includeOriginalOnly)
+    if (!entry) return
+    const previous = (pendingSave ?? saved)?.entry
+    if (!entry.english && previous?.videoId === entry.videoId && previous.english) {
+      showSaved('This video still has a saved bilingual copy.')
+      return
+    }
+    void remember(entry, active)
   }
 
   function saveTiming() {
@@ -374,12 +382,14 @@ function installControls() {
   const form = element('form')
   const load = element('button', 'Load subtitles')
   load.type = 'submit'
+  const spanish = element('button', 'Load YouTube Spanish')
+  spanish.type = 'button'
   const close = element('button', 'Close')
   close.type = 'button'
   header.append(title, close)
   const actions = element('div')
   actions.className = 'actions'
-  actions.append(load)
+  actions.append(load, spanish)
   const status = element('p')
   status.setAttribute('role', 'status')
   const controls = captionControls(status, dialog, launch)
@@ -421,8 +431,48 @@ function installControls() {
     dialog.showModal()
   })
   close.addEventListener('click', () => dialog.close())
+  let spanishJob
+
+  function cancelSpanishLoad() {
+    spanishJob?.abort()
+    spanishJob = null
+    spanish.textContent = 'Load YouTube Spanish'
+  }
+
+  spanish.addEventListener('click', async () => {
+    if (spanishJob) {
+      cancelSpanishLoad()
+      launch.textContent = currentCaptionSession() ? 'Subline · Ready' : 'Subline'
+      status.textContent = 'Spanish subtitle loading stopped.'
+      return
+    }
+
+    const videoId = currentVideoId()
+    if (!videoId) return
+    const job = new AbortController()
+    spanishJob = job
+    spanish.textContent = 'Cancel Spanish load'
+    launch.textContent = 'Subline · Loading Spanish'
+    dialog.close()
+    try {
+      const active = await preloadSpanishCaptions(videoId, job.signal)
+      job.signal.throwIfAborted()
+      controls.reset()
+      controls.saveCurrent(active, true)
+      launch.textContent = 'Subline · Spanish ready'
+      if (dialog.open) dialog.close()
+    } catch (error) {
+      if (job.signal.aborted || videoId !== currentVideoId()) return
+      launch.textContent = currentCaptionSession() ? 'Subline · Ready' : 'Subline'
+      status.textContent = error.message
+      if (!dialog.open) dialog.showModal()
+    } finally {
+      if (spanishJob === job) cancelSpanishLoad()
+    }
+  })
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
+    cancelSpanishLoad()
     const videoId = currentVideoId()
     load.disabled = true
     try {
@@ -445,6 +495,7 @@ function installControls() {
     const videoId = currentVideoId()
     if (videoId === lastVideoId) return
     lastVideoId = videoId
+    cancelSpanishLoad()
     launch.hidden = !videoId
     launch.textContent = 'Subline'
     if (dialog.open) dialog.close()
