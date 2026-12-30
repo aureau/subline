@@ -134,6 +134,8 @@ export function transcriptRows(original, translation) {
   const extras = []
   for (const cue of translation.cues) {
     let match = cue.originIndex ?? -1
+    const paired = original.cues[match]
+    if (paired?.startMs !== cue.startMs || paired?.endMs !== cue.endMs) match = -1
     if (match < 0) {
       const first = firstGreater(original.ends.length, cue.startMs, (index) => original.ends[index])
       let bestDuration = 0

@@ -10,6 +10,7 @@
     "start": "node --env-file-if-exists=.env server.mjs",
     "start:lan": "node --env-file-if-exists=.env server.mjs --lan",
     "build:pages": "node build-pages.mjs",
+    "build:safari": "node build-safari.mjs",
     "test": "node --test"
   },
   "dependencies": {

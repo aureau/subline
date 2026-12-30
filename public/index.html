@@ -62,7 +62,7 @@
             <p id="translated-text"></p>
           </div>
           <div class="caption-empty" id="caption-empty" hidden></div>
-          <p class="fullscreen-note" id="youtube-fullscreen-note" hidden>YouTube’s fullscreen button plays with YouTube captions. Expand the Subline player to keep imported captions below the video.</p>
+          <p class="fullscreen-note" id="youtube-fullscreen-note" hidden>YouTube captions prefer English when available. Choose Auto-translate in the player if offered. Use Subline’s expand button to keep imported captions below the video.</p>
         </div>
       </section>
 
@@ -109,6 +109,7 @@
           <div class="track-actions">
             <button class="button" id="pick-original" type="button"><span data-icon="upload"></span> Import SRT / VTT</button>
             <button class="text-button" id="paste-captions" type="button">Paste transcript</button>
+            <button class="text-button" id="sync-subtitles" type="button" hidden>Sync to YouTube</button>
             <input type="file" id="original-file" accept=".srt,.vtt,text/vtt" hidden>
           </div>
         </section>
@@ -164,6 +165,23 @@
       <p class="field-note">Keep the timestamps when copying from YouTube. SRT and WebVTT text also work.</p>
       <p class="field-error" id="paste-error" role="alert" hidden></p>
       <button class="primary" type="submit">Import transcript</button>
+    </form>
+  </dialog>
+
+  <dialog id="sync-dialog" aria-labelledby="sync-dialog-title">
+    <div class="dialog-header">
+      <h2 id="sync-dialog-title">Sync subtitles to YouTube</h2>
+      <button class="icon-button" type="button" data-close aria-label="Close" data-icon="close"></button>
+    </div>
+    <form id="sync-form">
+      <label for="sync-text">YouTube transcript with timestamps</label>
+      <textarea id="sync-text" rows="7" maxlength="2097152" required></textarea>
+      <p class="field-note">On YouTube, open the video description and choose Show transcript. Copy it with timestamps in the same language as your subtitle file.</p>
+      <p class="field-error" id="sync-error" role="alert" hidden></p>
+      <div class="dialog-footer">
+        <button class="primary" type="submit">Align subtitles</button>
+        <button class="text-button" id="reset-sync" type="button" hidden>Reset sync</button>
+      </div>
     </form>
   </dialog>
 

@@ -231,7 +231,10 @@ export function youtubePlayer(container, { id, start }, onTime, onError) {
   iframe.title = 'YouTube video player'
   iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share'
   iframe.allowFullscreen = true
-  const params = new URLSearchParams({ enablejsapi: '1', playsinline: '1', origin: location.origin, start: String(start) })
+  const params = new URLSearchParams({
+    enablejsapi: '1', playsinline: '1', cc_load_policy: '1', cc_lang_pref: 'en',
+    origin: location.origin, start: String(start),
+  })
   iframe.src = `https://www.youtube.com/embed/${id}?${params}`
   container.replaceChildren(iframe)
   const controls = document.createElement('div')

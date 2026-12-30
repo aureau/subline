@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Subline Fullscreen Test</title>
+  <link rel="stylesheet" href="popup.css">
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <h1>Fullscreen subtitles</h1>
+  <p>Open a YouTube video in Safari, then choose subtitle files for that video.</p>
+  <form>
+    <label for="original">Original subtitles</label>
+    <input type="file" id="original" accept=".srt,.vtt,text/vtt" required>
+    <label for="translation">Second subtitle track (optional)</label>
+    <input type="file" id="translation" accept=".srt,.vtt,text/vtt">
+    <label for="offset">Timing shift in seconds</label>
+    <input id="offset" type="number" inputmode="decimal" step="0.1" value="0">
+    <button type="submit">Load subtitles</button>
+  </form>
+  <p id="status" role="status"></p>
+</body>
+</html>

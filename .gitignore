@@ -2,3 +2,5 @@ node_modules/
 .env
 .cache/
 dist/
+dist-safari/
+dist-safari.zip

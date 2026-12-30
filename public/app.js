@@ -1,4 +1,5 @@
 import { addIcon } from './icons.js'
+import { alignSubtitleTrack, fitSubtitleAlignment } from './alignment.js'
 import { setupFullscreen } from './fullscreen.js'
 import { localPlayer, parseYouTubeLink, youtubePlayer } from './player.js'
 import { activeCues, contextFor, createTrack, formatClock, parseSubtitles, parseTranscript, toSrt, transcriptRows } from './subtitles.js'
@@ -9,13 +10,15 @@ const modes = [...document.querySelectorAll('[data-mode]')]
 const emptyTrack = createTrack()
 const state = {
   original: null, translation: null, mode: 'dual', timeMs: 0, offsetMs: 0,
-  player: null, video: null, videoVersion: 0, job: null,
+  player: null, video: null, videoVersion: 0, job: null, alignment: null,
 }
 const imports = { original: 0, translation: 0 }
 const rowByCue = new Map()
 let activeRows = new Set()
 let previousOriginal = []
 let previousTranslation = []
+let playbackOriginal = emptyTrack
+let playbackTranslation = emptyTrack
 let demoTracks
 let worker
 
@@ -59,8 +62,8 @@ function renderCaption(view, cues, language, fallback) {
 function refreshScene(ms, force = false) {
   state.timeMs = ms
   const time = ms - state.offsetMs
-  const originals = state.mode === 'translation' ? [] : activeCues(state.original?.track ?? emptyTrack, time)
-  const translations = state.mode === 'original' ? [] : activeCues(state.translation?.track ?? emptyTrack, time)
+  const originals = state.mode === 'translation' ? [] : activeCues(playbackOriginal, time)
+  const translations = state.mode === 'original' ? [] : activeCues(playbackTranslation, time)
   if (!force && sameCues(previousOriginal, originals) && sameCues(previousTranslation, translations)) return
   previousOriginal = originals
   previousTranslation = translations
@@ -114,9 +117,8 @@ function renderTranscript() {
   const list = $('transcript')
   const scroll = list.scrollTop
   const focusedTime = list.contains(document.activeElement) ? document.activeElement.dataset.time : undefined
-  const original = state.original?.track ?? emptyTrack
-  const translation = state.translation?.track ?? emptyTrack
-  const rows = transcriptRows(state.mode === 'translation' ? emptyTrack : original, state.mode === 'original' ? emptyTrack : translation)
+  const rows = transcriptRows(state.mode === 'translation' ? emptyTrack : playbackOriginal,
+    state.mode === 'original' ? emptyTrack : playbackTranslation)
   const fragment = document.createDocumentFragment()
   rowByCue.clear()
   activeRows.clear()
@@ -173,15 +175,23 @@ function renderTiming() {
 
 function syncPlayerSubtitles() {
   const tracks = []
-  if (state.original && state.mode !== 'translation') tracks.push(state.original.track)
-  if (state.translation && state.mode !== 'original') tracks.push(state.translation.track)
+  if (state.original && state.mode !== 'translation') tracks.push(playbackOriginal)
+  if (state.translation && state.mode !== 'original') tracks.push(playbackTranslation)
   state.player?.setSubtitles?.(tracks, state.offsetMs)
 }
 
 function render() {
+  playbackOriginal = state.alignment?.original ?? state.original?.track ?? emptyTrack
+  playbackTranslation = state.translation?.track ?? emptyTrack
+  if (state.alignment && state.translation?.kind === 'generated') {
+    playbackTranslation = alignSubtitleTrack(playbackTranslation, state.alignment.clock)
+  }
   for (const button of modes) button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode))
   $('original-name').textContent = state.original?.name ?? 'No original track loaded'
   $('translation-name').textContent = state.translation?.name ?? 'No translation loaded'
+  $('sync-subtitles').hidden = state.video?.kind !== 'youtube' || state.original?.kind !== 'file'
+  $('sync-subtitles').textContent = state.alignment ? 'Adjust sync' : 'Sync to YouTube'
+  $('reset-sync').hidden = !state.alignment
   renderTiming()
   renderJobActions()
   renderTranscript()
@@ -198,6 +208,7 @@ function setTrack(kind, track) {
   abandonJob()
   if (kind === 'original') {
     state.original = track
+    state.alignment = null
     if (state.translation?.kind !== 'file') state.translation = null
     state.offsetMs = 0
     state.mode = state.translation ? 'dual' : 'original'
@@ -227,6 +238,7 @@ function openVideo(video) {
   state.player?.destroy()
   state.player = null
   state.video = video
+  state.alignment = null
   fullscreen.setSource(video.kind)
   $('youtube-fullscreen-note').hidden = video.kind !== 'youtube'
   state.timeMs = (video.start ?? 0) * 1000
@@ -500,6 +512,35 @@ $('paste-form').addEventListener('submit', (event) => {
   }
 })
 
+$('sync-subtitles').addEventListener('click', () => {
+  status('sync-error', '')
+  $('sync-dialog').showModal()
+})
+$('sync-form').addEventListener('submit', (event) => {
+  event.preventDefault()
+  if (!state.original) return
+  try {
+    const reference = parseTranscript($('sync-text').value)
+    const clock = fitSubtitleAlignment(state.original.track, reference)
+    if (!clock) throw new Error('Could not match enough lines. Copy another section of the same video in the subtitle file’s language, or use the timing buttons.')
+    state.alignment = { clock, original: alignSubtitleTrack(state.original.track, clock) }
+    state.offsetMs = 0
+    $('sync-dialog').close()
+    render()
+    status('track-status', `Aligned the original subtitles using ${clock.matches} matching lines.`)
+  } catch (error) {
+    status('sync-error', error.message, true)
+  }
+})
+$('sync-dialog').addEventListener('close', () => { $('sync-text').value = '' })
+$('reset-sync').addEventListener('click', () => {
+  state.alignment = null
+  state.offsetMs = 0
+  $('sync-dialog').close()
+  render()
+  status('track-status', 'Restored the imported subtitle timings.')
+})
+
 for (const [id, options] of [['source-language', sources], ['target-language', targets]]) {
   for (const [value, label] of Object.entries(options)) $(id).add(new Option(label, value))
 }
@@ -530,7 +571,7 @@ $('cancel').addEventListener('click', () => state.job?.controller?.abort())
 
 $('download').addEventListener('click', () => {
   if (!state.translation || state.translation.partial) return
-  const srt = toSrt(state.translation.track, state.offsetMs)
+  const srt = toSrt(playbackTranslation, state.offsetMs)
   if (!srt) {
     status('track-status', 'The timing adjustment moves all translated lines before the video starts.', true)
     return
