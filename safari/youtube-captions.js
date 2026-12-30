@@ -3,6 +3,10 @@ import { parseTranscript } from '../public/subtitles.js'
 const captionLayer = '.ytp-caption-window-container, #ytp-caption-window-container'
 const mirrored = 'data-subline-mirrored-captions'
 const liveCueDurationMs = 8000
+const transcriptRow = 'transcript-segment-view-model, ytd-transcript-segment-renderer'
+const transcriptPanel = 'ytd-transcript-renderer, ytd-transcript-search-panel-renderer, [target-id*="transcript"], ytm-transcript-renderer'
+const description = 'ytd-watch-metadata, ytm-slim-video-metadata-section-renderer, ytm-expandable-video-description-body-renderer, ytm-engagement-panel'
+const englishLabel = /^English(?:\s*\([^)]*\))?$/i
 
 function captionText(layer) {
   if (!layer) return ''
@@ -65,16 +69,147 @@ export function mirrorYouTubeCaptions(video, onCaption) {
   }
 }
 
-export function readOpenYouTubeTranscript() {
-  const lines = []
-  const rows = document.querySelectorAll('transcript-segment-view-model, ytd-transcript-segment-renderer')
-  for (const row of rows) {
+function transcriptRows(root = document) {
+  return Array.from(root.querySelectorAll(transcriptRow)).flatMap((row) => {
     const timestamp = row.querySelector('.ytwTranscriptSegmentViewModelTimestamp, .segment-timestamp')
-    if (!timestamp?.getClientRects().length) continue
+    if (!timestamp?.getClientRects().length) return []
     const time = timestamp.textContent.trim()
     const text = row.querySelector('span[role="text"], .segment-text')?.textContent.replace(/\s+/g, ' ').trim()
-    if (time && text) lines.push(`${time} ${text}`)
+    return /^\d{1,4}:\d{2}(?::\d{2})?$/.test(time) && text ? [{ row, line: `${time} ${text}` }] : []
+  })
+}
+
+function label(control) {
+  return (control.getAttribute('aria-label') ?? control.textContent).trim()
+}
+
+function findControl(root, selector, expected) {
+  return Array.from(root.querySelectorAll(selector)).find((control) =>
+    control.getClientRects().length && !control.disabled && expected.test(label(control)))
+}
+
+async function waitFor(read, signal, maxMs = 3000) {
+  const deadline = performance.now() + maxMs
+  do {
+    signal?.throwIfAborted()
+    const value = read()
+    if (value) return value
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  } while (performance.now() < deadline)
+  signal?.throwIfAborted()
+  return null
+}
+
+async function openTranscript(signal) {
+  const findShow = () => findControl(document, 'button, [role="button"]', /^Show transcript$/i)
+  let show = findShow()
+  if (!show) {
+    const metadata = document.querySelector(description)
+    const more = metadata && Array.from(metadata.querySelectorAll('#expand, button, [role="button"]')).find((control) =>
+      control.getClientRects().length && (/^(?:…|\.{2,3})?\s*more$/i.test(label(control)) ||
+        /^\s*(?:show|expand)\s+(?:video\s+)?description$/i.test(label(control))))
+    if (more) {
+      more.click()
+      show = await waitFor(findShow, signal)
+    }
   }
-  if (!lines.length) throw new Error('Open YouTube’s Show transcript panel and select English there first.')
-  return parseTranscript(lines.join('\n'))
+  if (!show) throw new Error('YouTube did not show a transcript button here. Try opening Show transcript in the video description.')
+  show.click()
+}
+
+function panelIsEnglish(panel) {
+  const row = transcriptRows(panel)[0]?.row
+  const code = panel.getAttribute('lang') ?? row?.getAttribute('lang') ?? row?.querySelector('[lang]')?.getAttribute('lang')
+  if (/^en(?:-|$)/i.test(code ?? '')) return true
+  if (findControl(panel, 'button[aria-haspopup], [role="combobox"], yt-sort-filter-sub-menu-renderer button', englishLabel)) return true
+  const selected = panel.querySelector('select option:checked, [role="option"][aria-selected="true"]')
+  return Boolean(selected && englishLabel.test(selected.textContent.trim()))
+}
+
+async function selectEnglish(panel, signal) {
+  if (panelIsEnglish(panel)) return
+  const sample = () => transcriptRows(panel).slice(0, 6).map(({ line }) => line).join('\n')
+  const oldSample = sample()
+  const waitForEnglishRows = () => waitFor(() => {
+    const currentSample = sample()
+    return currentSample && currentSample !== oldSample
+  }, signal)
+  const select = panel.querySelector('select')
+  const option = select && Array.from(select.options).find((choice) =>
+    !choice.disabled && (englishLabel.test(choice.textContent.trim()) || /^en(?:-|$)/i.test(choice.value)))
+  if (option && select.getClientRects().length) {
+    select.value = option.value
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    if (await waitForEnglishRows()) return
+  }
+  const chooser = panel.querySelector('yt-sort-filter-sub-menu-renderer button, button[aria-haspopup="listbox"], [role="combobox"]:not(select)')
+  if (chooser?.getClientRects().length) {
+    chooser.click()
+    const english = await waitFor(() => findControl(document, '[role="option"], [role="menuitemradio"], tp-yt-paper-item', englishLabel), signal, 1500)
+    if (english) {
+      english.click()
+      if (await waitForEnglishRows()) return
+    } else if (chooser.getAttribute('aria-expanded') === 'true') {
+      chooser.click()
+    }
+  }
+  throw new Error('YouTube did not expose an identifiable English transcript. If you see English in the transcript panel, use Load displayed English. Otherwise translate your Spanish SRT.')
+}
+
+function scrollContainer(row) {
+  for (let parent = row.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    if (parent.clientHeight > 0 && parent.scrollHeight > parent.clientHeight &&
+      /auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent
+  }
+  return null
+}
+
+async function collectTranscript(root, signal) {
+  const entries = transcriptRows(root)
+  if (!entries.length) throw new Error('Open YouTube’s Show transcript panel and select English there first.')
+  const scroller = scrollContainer(entries[0].row)
+  const lines = new Set(entries.map(({ line }) => line))
+  if (scroller) {
+    const view = scroller.getBoundingClientRect()
+    const first = entries[0].row.getBoundingClientRect()
+    const last = entries.at(-1).row.getBoundingClientRect()
+    const edgePadding = 24
+    const startsNearTop = first.top - view.top + scroller.scrollTop < edgePadding
+    const endsNearBottom = scroller.scrollHeight - (last.bottom - view.top + scroller.scrollTop) < edgePadding
+    if (!startsNearTop || !endsNearBottom) {
+      // Some versions render only the rows near the viewport.
+      const oldTop = scroller.scrollTop
+      try {
+        const step = Math.max(1, scroller.clientHeight * 0.8)
+        const deadline = performance.now() + 20000
+        for (let top = 0; ; top += step) {
+          signal?.throwIfAborted()
+          if (performance.now() >= deadline) throw new Error('YouTube only displayed part of this transcript. Try an English SRT or translate your Spanish SRT.')
+          scroller.scrollTo({ top, behavior: 'instant' })
+          await new Promise((resolve) => setTimeout(resolve, 80))
+          for (const { line } of transcriptRows(root)) lines.add(line)
+          if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) break
+        }
+      } finally {
+        scroller.scrollTo({ top: oldTop, behavior: 'instant' })
+      }
+    }
+  }
+  signal?.throwIfAborted()
+  return parseTranscript([...lines].join('\n'))
+}
+
+export async function readOpenYouTubeTranscript(signal) {
+  const start = transcriptRows()[0]
+  return collectTranscript(start?.row.closest(transcriptPanel) ?? document, signal)
+}
+
+export async function preloadYouTubeTranscript(signal) {
+  if (!transcriptRows().length) await openTranscript(signal)
+  const start = await waitFor(() => transcriptRows()[0], signal)
+  if (!start) throw new Error('YouTube’s transcript did not load.')
+  const panel = start.row.closest(transcriptPanel)
+  if (!panel) throw new Error('Choose English in the open transcript, then use Load displayed English.')
+  await selectEnglish(panel, signal)
+  return collectTranscript(panel, signal)
 }

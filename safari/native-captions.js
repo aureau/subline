@@ -1,6 +1,6 @@
 import { alignSubtitleTrack, fitSubtitleAlignment } from '../public/alignment.js'
 import { createTrack, nativeCaptionCues, parseSubtitles, parseTranscript } from '../public/subtitles.js'
-import { mirrorYouTubeCaptions, readOpenYouTubeTranscript } from './youtube-captions.js'
+import { mirrorYouTubeCaptions, preloadYouTubeTranscript, readOpenYouTubeTranscript } from './youtube-captions.js'
 
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
 const englishTrackLoaded = 'YouTube English track loaded below the original subtitles.'
@@ -109,10 +109,11 @@ function styledTrack(track, style) {
   return createTrack(track.cues.map((cue) => styledCue(cue, style)))
 }
 
-function buildCues({ original, translated, videoTranslation, mirrorEnglish, alignment, offsetMs }) {
+function buildCues({ original, translated, generatedEnglish, videoTranslation, mirrorEnglish, alignment, offsetMs }) {
   const clock = { rate: alignment?.rate ?? 1, shiftMs: (alignment?.shiftMs ?? 0) + offsetMs }
   const source = alignSubtitleTrack(original, clock)
-  const target = !mirrorEnglish && (videoTranslation ?? (translated && alignSubtitleTrack(translated, clock)))
+  const paired = generatedEnglish ?? translated
+  const target = !mirrorEnglish && (videoTranslation ?? (paired && alignSubtitleTrack(paired, clock)))
   const tracks = [styledTrack(source, 'subline-original')]
   if (target) tracks.push(styledTrack(target, 'subline-translation'))
   const cues = nativeCaptionCues(tracks)
@@ -275,14 +276,35 @@ export function useTranslatedTranscript(input) {
   showFullscreenCaptions()
 }
 
-export function useOpenEnglishTranscript() {
-  const track = readOpenYouTubeTranscript()
+export async function useOpenEnglishTranscript(signal, automatic = false) {
+  const active = getSession()
+  if (automatic) {
+    const video = playerVideo()
+    const native = findEnglishTrack(video)
+    const duration = video?.duration
+    const cues = native?.cues
+    // Prefer a preloaded native track when its timing covers the video.
+    if (Number.isFinite(duration) && duration > 0 && cues?.length &&
+      cues[0].startTime <= duration * 0.1 && cues[cues.length - 1].endTime >= duration * 0.9 &&
+      attachNativeEnglish(active, native)) return cues.length
+  }
+  const track = await (automatic ? preloadYouTubeTranscript(signal) : readOpenYouTubeTranscript(signal))
+  signal.throwIfAborted()
+  if (currentCaptionSession() !== active) throw new Error('The video or subtitle file changed. Load English again.')
   updateSession({ videoTranslation: track, mirrorEnglish: null })
   showFullscreenCaptions()
   return track.cues.length
 }
 
+export function useGeneratedEnglish(original, translations) {
+  const active = getSession()
+  if (active.original !== original) throw new Error('The subtitle file changed. Translate it again.')
+  const generatedEnglish = createTrack(original.cues.map((cue, index) => ({ ...cue, text: translations[index] })))
+  updateSession({ generatedEnglish, videoTranslation: null, mirrorEnglish: null })
+  showFullscreenCaptions()
+}
+
 export function stopVideoEnglish() {
-  updateSession({ videoTranslation: null, youtubeTrack: null, mirrorEnglish: null })
+  updateSession({ generatedEnglish: null, videoTranslation: null, youtubeTrack: null, mirrorEnglish: null })
   showFullscreenCaptions()
 }

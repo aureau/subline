@@ -2,9 +2,10 @@ import { formatClock } from '../public/subtitles.js'
 import { readSubtitleFields, subtitleFileTypes } from './import-fields.js'
 import {
   adjustNativeOffset, currentCaptionSession, currentVideoId, currentVideoTimeMs, loadNativeCaptions,
-  resetNativeSync, resyncToPlayhead, resyncToTranscript, stopVideoEnglish, useOpenEnglishTranscript,
+  resetNativeSync, resyncToPlayhead, resyncToTranscript, stopVideoEnglish, useGeneratedEnglish, useOpenEnglishTranscript,
   useTranslatedTranscript, useVideoEnglish,
 } from './native-captions.js'
+import { translateSpanishSrt } from './translate-srt.js'
 import captionsCSS from './resources/captions.css'
 
 function element(tag, text = '') {
@@ -30,7 +31,7 @@ function disclosure(title, ...contents) {
   return section
 }
 
-function captionControls(status) {
+function captionControls(status, dialog, launch) {
   function act(handler) {
     return () => {
       try {
@@ -145,10 +146,13 @@ function captionControls(status) {
   englishLabel.append(english)
   const englishStatus = element('p')
   englishStatus.setAttribute('role', 'status')
+  let englishJob
   const englishStop = button('Clear added English', () => {
+    englishJob?.abort()
     stopVideoEnglish()
     englishStatus.textContent = ''
     englishStop.hidden = true
+    launch.textContent = 'Subline · Ready'
   })
 
   function showEnglishStatus(message) {
@@ -156,32 +160,93 @@ function captionControls(status) {
     englishStop.hidden = false
   }
 
+  const cancelEnglish = button('Cancel loading English', () => {
+    englishJob?.abort()
+    englishStatus.textContent = 'Stopped loading English.'
+    cancelEnglish.hidden = true
+    launch.textContent = 'Subline · Ready'
+  })
+  cancelEnglish.hidden = true
+
+  async function runEnglishJob(label, task, closeDialog = false) {
+    englishJob?.abort()
+    const job = new AbortController()
+    englishJob = job
+    englishStatus.textContent = label
+    cancelEnglish.hidden = false
+    if (closeDialog) dialog.close()
+    launch.textContent = 'Subline · Loading English'
+    try {
+      const count = await task(job.signal)
+      job.signal.throwIfAborted()
+      showEnglishStatus(`Loaded ${count} timed English lines. Turn off YouTube’s captions if they’re still visible.`)
+      launch.textContent = 'Subline · English ready'
+    } catch (error) {
+      if (job.signal.aborted) return
+      englishStatus.textContent = error.message
+      launch.textContent = 'Subline · English options'
+      if (closeDialog && !dialog.open) dialog.showModal()
+    } finally {
+      if (englishJob === job) {
+        englishJob = null
+        cancelEnglish.hidden = true
+      }
+    }
+  }
+
+  function loadTranscript(automatic) {
+    return runEnglishJob('Loading timed English…', (signal) => useOpenEnglishTranscript(signal, automatic), automatic)
+  }
+
+  function translateOriginal() {
+    const original = currentCaptionSession()?.original
+    if (!original) throw new Error('Load a Spanish subtitle file first.')
+    return runEnglishJob('Starting Spanish-to-English translation. The model downloads on first use.', async (signal) => {
+      const lines = original.cues.map(({ text }) => text)
+      const translations = await translateSpanishSrt(lines, signal, (completed) => {
+        if (completed) englishStatus.textContent = `Translated ${completed} of ${lines.length} lines. Keep this tab open.`
+      })
+      signal.throwIfAborted()
+      useGeneratedEnglish(original, translations)
+      return translations.length
+    })
+  }
+
   const pasteEnglish = disclosure('Paste English transcript', englishLabel, button('Use English transcript', () => {
+    englishJob?.abort()
     useTranslatedTranscript(english.value)
     showEnglishStatus('English transcript added. Turn off YouTube’s captions if they’re still visible.')
+    launch.textContent = 'Subline · English ready'
   }))
-  const dual = disclosure('Add an English line',
-    element('p', 'Select English in YouTube’s caption menu and keep captions on for live English.'),
-    button('Use YouTube English', () => {
-      showEnglishStatus(useVideoEnglish(showEnglishStatus))
-    }), englishStatus, englishStop,
-    disclosure('Use an English transcript', element('p', 'Open Show transcript in YouTube and select English there if available.'),
-      button('Load open transcript', () => {
-        const count = useOpenEnglishTranscript()
-        showEnglishStatus(`Loaded ${count} lines. Turn off YouTube’s captions if they’re still visible.`)
-      }), pasteEnglish))
+  const translateLink = element('a', 'Translate your Spanish SRT in Subline')
+  translateLink.href = 'https://aureau.github.io/subline/'
+  translateLink.target = '_blank'
+  translateLink.rel = 'noopener noreferrer'
+  const englishActions = element('div')
+  englishActions.className = 'actions'
+  englishActions.append(button('Preload YouTube English', () => { void loadTranscript(true) }),
+    button('Translate Spanish SRT', () => { void translateOriginal() }))
+  const dual = disclosure('Add an English line', englishActions, englishStatus, cancelEnglish, englishStop,
+    disclosure('Use a displayed transcript', element('p', 'Open Show transcript in YouTube and select English there if available.'),
+      button('Load displayed English', () => { void loadTranscript(false) }), pasteEnglish),
+    disclosure('Mirror live captions', element('p', 'Select English in YouTube’s caption menu and keep captions on.'),
+      button('Use YouTube English', () => {
+        englishJob?.abort()
+        showEnglishStatus(useVideoEnglish(showEnglishStatus))
+        launch.textContent = 'Subline · Ready'
+      })), translateLink)
 
   return {
     timing, resync, dual,
     open() {
       const active = currentCaptionSession()
       resync.hidden = dual.hidden = !active
-      englishStop.hidden = !active?.mirrorEnglish && !active?.videoTranslation
-      if (englishStop.hidden) englishStatus.textContent = ''
+      englishStop.hidden = !active?.mirrorEnglish && !active?.videoTranslation && !active?.generatedEnglish
       if (active) offset.value = String(active.offsetMs / 1000)
       if (resync.open) populateLines()
     },
     reset() {
+      englishJob?.abort()
       for (const section of [resync, dual, ...resync.querySelectorAll('details'), ...dual.querySelectorAll('details')]) {
         section.open = false
       }
@@ -221,7 +286,7 @@ function installControls() {
   actions.append(load)
   const status = element('p')
   status.setAttribute('role', 'status')
-  const controls = captionControls(status)
+  const controls = captionControls(status, dialog, launch)
   form.append(controls.timing, controls.resync, controls.dual, status,
     subtitleField('original', 'Original subtitle file', true),
     subtitleField('translation', 'Translated file for dual subtitles (optional)'), actions)
@@ -243,7 +308,10 @@ function installControls() {
     details button { margin-top: 8px; }
     summary { box-sizing: border-box; min-height: 44px; padding: 10px 0; font-weight: 600; }
     details p { margin: 0; }
+    details a { display: inline-block; margin-top: 6px; padding: 10px 0; color: #883b2b; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+    details .actions { margin-top: 0; }
+    details .actions button { margin-top: 0; }
     [role=status]:empty { display: none; }
     details [role=status]:not(:empty) { margin-top: 8px; }
   `)
@@ -264,6 +332,7 @@ function installControls() {
     try {
       const { captions, offsetMs } = await readSubtitleFields(form)
       if (currentVideoId() !== videoId) throw new Error('The video changed. Reopen Subline to load these subtitles.')
+      controls.reset()
       loadNativeCaptions(captions, offsetMs)
       launch.textContent = 'Subline · Ready'
       dialog.close()
