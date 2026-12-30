@@ -32,6 +32,8 @@ For the web app, use YouTube's caption menu for English or Auto-translate where 
 
 For a video spoken in Spanish, **Generate Spanish SRT** submits the current watch URL to the ytsrt Worker, follows the job, and loads and saves the finished track. The browser can resume checking a submitted job after reopening the same video. The Worker needs its HTTP media extractor deployed with `EXTRACTOR_URL` and `PUBLIC_BASE_URL` set. [ytsrt media extractor](https://github.com/aureau/ytsrt/tree/master/services/media-extractor) · [Worker health](https://youtube-srt-worker.peers.workers.dev/health)
 
+For a Safari connection error, tap **Open Worker status**. On that page, use Safari’s **Page Menu → Manage Extensions** to allow Userscripts on the Worker’s site, then retry from YouTube. The Worker status page reports whether the audio extractor is configured. [Safari extension settings](https://support.apple.com/guide/iphone/get-extensions-iphab0432bf6/ios)
+
 Subline saves both tracks and their timing in Userscripts when you generate, preload, paste, or import timed English. Reopen the same video in Safari with that Userscripts installation to resume with the saved tracks. Use **Forget saved subtitles** in the Subline menu to remove the saved copy for the current video.
 
 Sublang also looks up transcripts automatically, saves timing maps, offers individual line translation with DeepL, and provides caption layout controls. The userscript uses Safari's native caption rendering in fullscreen.

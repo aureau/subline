@@ -8,7 +8,7 @@ import {
 } from './native-captions.js'
 import { forgetCaptions, getSavedCaptions, saveCaptions, snapshotCaptions } from './saved-captions.js'
 import { translateSpanishSrt } from './translate-srt.js'
-import { forgetWorkerJob, generateSpanishSrt, pendingWorkerJob } from './worker-transcription.js'
+import { forgetWorkerJob, generateSpanishSrt, pendingWorkerJob, workerHealthUrl } from './worker-transcription.js'
 import captionsCSS from './resources/captions.css'
 
 function element(tag, text = '') {
@@ -419,11 +419,16 @@ function installControls() {
   status.setAttribute('role', 'status')
   const workerStatus = element('p')
   workerStatus.setAttribute('role', 'status')
+  const workerStatusLink = element('a', 'Open Worker status')
+  workerStatusLink.href = workerHealthUrl
+  workerStatusLink.target = '_blank'
+  workerStatusLink.rel = 'noopener noreferrer'
+  workerStatusLink.hidden = true
   const controls = captionControls(status, dialog, launch)
   const originalFile = subtitleField('original', 'Original subtitle file', true)
   const translatedFile = subtitleField('translation', 'Translated file for dual subtitles (optional)')
   form.append(controls.timing, controls.resync, controls.dual, controls.savedStatus, controls.forget, status,
-    originalFile.label, translatedFile.label, actions, workerStatus)
+    originalFile.label, translatedFile.label, actions, workerStatus, workerStatusLink)
   dialog.append(header, form)
   const style = element('style', `
     dialog { box-sizing: border-box; width: min(92vw, 390px); max-height: 88dvh; overflow: auto;
@@ -453,7 +458,8 @@ function installControls() {
     details button { margin-top: 8px; }
     summary { box-sizing: border-box; min-height: 44px; padding: 10px 0; font-weight: 600; }
     details p { margin: 0; }
-    details a { display: inline-block; margin-top: 6px; padding: 10px 0; color: #883b2b; }
+    a:not([hidden]) { display: inline-block; margin-top: 6px; padding: 10px 0; color: #883b2b; }
+    a[hidden] { display: none; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
     details .actions { margin-top: 0; }
     details .actions button { margin-top: 0; }
@@ -483,6 +489,7 @@ function installControls() {
   async function runSpanishLoad(button, resumeId) {
     const fromWorker = button === generate
     const message = fromWorker ? workerStatus : status
+    workerStatusLink.hidden = true
     if (spanishJob) {
       cancelSpanishLoad()
       launch.textContent = currentCaptionSession() ? 'Subline · Ready' : 'Subline'
@@ -528,6 +535,7 @@ function installControls() {
       if (signal.aborted || videoId !== currentVideoId()) return
       launch.textContent = resumeId ? 'Subline · Check SRT' : currentCaptionSession() ? 'Subline · Ready' : 'Subline'
       message.textContent = error.message
+      workerStatusLink.hidden = !fromWorker || !error.showWorkerStatusLink
       if (!resumeId && !dialog.open) dialog.showModal()
     } finally {
       if (spanishJob === job) cancelSpanishLoad()
@@ -578,6 +586,7 @@ function installControls() {
     originalFile.updateFile()
     translatedFile.updateFile()
     workerStatus.textContent = ''
+    workerStatusLink.hidden = true
     controls.reset()
     void restoreVideo(videoId)
   }

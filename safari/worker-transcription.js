@@ -1,4 +1,5 @@
 const workerUrl = 'https://youtube-srt-worker.peers.workers.dev'
+export const workerHealthUrl = `${workerUrl}/health`
 const jobIdPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i
 const videoIdPattern = /^[a-z0-9_-]{11}$/i
 const jobStates = new Set(['extracting', 'queued', 'processing', 'completed', 'failed'])
@@ -29,33 +30,44 @@ function readJson(text) {
   }
 }
 
+function connectionError(message) {
+  return Object.assign(new Error(message), { showWorkerStatusLink: true })
+}
+
 async function request(path, { signal, body } = {}) {
   signal?.throwIfAborted()
   if (typeof GM === 'undefined' || typeof GM.xmlHttpRequest !== 'function') {
-    throw new Error('Update the Subline userscript and allow Userscripts to connect to the transcription Worker.')
+    throw connectionError('Update Subline in Userscripts, then allow Userscripts access to the Worker site.')
   }
-  const xhr = GM.xmlHttpRequest({
-    method: body ? 'POST' : 'GET',
-    url: workerUrl + path,
-    responseType: 'text',
-    timeout: 15000,
-    ...(body && { headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body) }),
-  })
-  const abort = () => xhr.abort?.()
-  signal?.addEventListener('abort', abort, { once: true })
+  let xhr
+  let timedOut = false
+  const abort = () => xhr?.abort?.()
   try {
+    xhr = GM.xmlHttpRequest({
+      method: body ? 'POST' : 'GET',
+      url: workerUrl + path,
+      responseType: 'text',
+      timeout: 15000,
+      ontimeout() { timedOut = true },
+      ...(body && { headers: { 'Content-Type': 'application/json' }, data: JSON.stringify(body) }),
+    })
+    signal?.addEventListener('abort', abort, { once: true })
     const response = await xhr
     signal?.throwIfAborted()
-    if (response.status < 200 || response.status >= 300) {
-      const detail = readJson(response.responseText)?.error
+    const status = response?.status
+    if (!status) throw new Error('The request returned no HTTP status.')
+    const text = response.responseText ?? response.response
+    if (status < 200 || status >= 300) {
+      const detail = readJson(text)?.error
       const message = typeof detail === 'string' ? detail.slice(0, 300) : `The Worker returned HTTP ${response.status}.`
-      throw Object.assign(new Error(message), { status: response.status })
+      throw Object.assign(new Error(message), { status })
     }
-    return response.responseText
+    return text
   } catch (error) {
     signal?.throwIfAborted()
     if (error instanceof Error && error.status) throw error
-    throw new Error('Couldn’t reach the transcription Worker. Try again to resume an existing job.')
+    if (timedOut) throw connectionError('The Worker request timed out. Check the Worker status page, then try again.')
+    throw connectionError('Safari couldn’t connect to the Worker. Open Worker status and allow Userscripts for that site, then retry.')
   } finally {
     signal?.removeEventListener('abort', abort)
   }
@@ -90,7 +102,7 @@ async function startOrResume(videoId, sourceUrl, signal) {
     const health = readJson(await request('/health', { signal }))
     if (!health?.ok) throw new Error('The Worker did not report a healthy status.')
     if (!health.extractorConfigured) {
-      throw new Error('The Worker needs its audio extractor configured. You can use Load YouTube Spanish when captions already exist.')
+      throw connectionError('The Worker is online and needs its audio extractor configured. Use Load YouTube Spanish when captions already exist.')
     }
     signal.throwIfAborted()
     const alreadyStarted = pending.get(videoId)
