@@ -5,6 +5,7 @@ import { mirrorYouTubeCaptions, readOpenYouTubeTranscript } from './youtube-capt
 const escaped = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
 const englishTrackLoaded = 'YouTube English track loaded below the original subtitles.'
 const englishMirrored = 'YouTube English is showing below the original when the lines overlap.'
+const liveCaptionTop = 74
 const nativeTracks = new WeakMap()
 let session
 let timer
@@ -36,18 +37,24 @@ function showFullscreenCaptions() {
   if (session?.track) session.track.mode = 'showing'
 }
 
-function makeNativeCue(cue) {
+function makeNativeCue(cue, liveEnglish) {
   const caption = new VTTCue(cue.startMs / 1000, cue.endMs / 1000, cue.text)
   caption.align = 'center'
-  caption.size = 90
+  caption.size = liveEnglish ? 96 : 90
+  if (liveEnglish) {
+    // Anchor the top so the original stays in place when English wraps or clears.
+    caption.snapToLines = false
+    caption.line = liveCaptionTop
+    caption.lineAlign = 'start'
+  }
   return caption
 }
 
-function writeCues(track, cues, mode = 'showing') {
+function writeCues(track, cues, mode, liveEnglish) {
   track.mode = 'hidden'
   const previousCues = track.cues
   while (previousCues?.length) track.removeCue(previousCues[previousCues.length - 1])
-  const nativeCues = cues.map(makeNativeCue)
+  const nativeCues = cues.map((cue) => makeNativeCue(cue, liveEnglish))
   for (const cue of nativeCues) track.addCue(cue)
   track.mode = mode
   return nativeCues
@@ -76,7 +83,7 @@ function refreshTrack() {
   clearTrack()
   const track = nativeTracks.get(video) ?? video.addTextTrack('subtitles', 'Subline subtitles')
   nativeTracks.set(video, track)
-  session.nativeCues = writeCues(track, session.cues)
+  session.nativeCues = writeCues(track, session.cues, 'showing', Boolean(session.mirrorEnglish))
   session.video = video
   session.track = track
   video.addEventListener('webkitbeginfullscreen', showFullscreenCaptions)
@@ -132,8 +139,8 @@ function renderLiveCaption(active) {
     if (overlaps) original.push(active.nativeCues[index])
     return overlaps
   })
-  const english = createTrack([styledCue(caption, 'subline-translation')])
-  const added = nativeCaptionCues([createTrack(source), english]).map(makeNativeCue)
+  const english = createTrack([styledCue(caption, 'subline-translation.subline-live-translation')])
+  const added = nativeCaptionCues([createTrack(source), english]).map((cue) => makeNativeCue(cue, true))
   for (const cue of original) active.track.removeCue(cue)
   for (const cue of added) active.track.addCue(cue)
   active.livePatch = { added, original }
@@ -184,7 +191,7 @@ function updateSession(changes) {
     refreshTrack()
     return
   }
-  active.nativeCues = writeCues(active.track, cues, active.track.mode)
+  active.nativeCues = writeCues(active.track, cues, active.track.mode, Boolean(active.mirrorEnglish))
   renderLiveCaption(active)
   startMirroring(active)
 }

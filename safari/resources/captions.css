@@ -11,6 +11,10 @@ video::cue(.subline-translation) {
   font-size: 0.88em;
 }
 
+video::cue(.subline-live-translation) {
+  white-space: pre-line;
+}
+
 [data-subline-mirrored-captions] {
   opacity: 0 !important;
 }

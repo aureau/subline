@@ -9,7 +9,9 @@ function captionText(layer) {
   const style = getComputedStyle(layer)
   if (style.display === 'none' || style.visibility === 'hidden') return ''
   const lines = layer.querySelectorAll('.caption-visual-line')
-  return (lines.length ? Array.from(lines, (line) => line.textContent.trim()).join('\n') : layer.textContent).trim()
+  // YouTube's live line breaks reflect its own width and change as it adds words.
+  const text = lines.length ? Array.from(lines, (line) => line.textContent).join(' ') : layer.innerText
+  return text.replace(/\s+/g, ' ').trim()
 }
 
 export function mirrorYouTubeCaptions(video, onCaption) {
@@ -32,13 +34,16 @@ export function mirrorYouTubeCaptions(video, onCaption) {
       return
     }
 
-    clear()
+    if (previousLayer !== layer) previousLayer?.removeAttribute(mirrored)
     previousLayer = layer
     previousText = text
-    if (!text) return
+    if (!text) {
+      clear()
+      return
+    }
     const startMs = Math.floor(video.currentTime * 1000)
     endMs = startMs + liveCueDurationMs
-    if (onCaption({ text, startMs, endMs })) layer.setAttribute(mirrored, '')
+    layer.toggleAttribute(mirrored, onCaption({ text, startMs, endMs }))
   }
 
   const observer = new MutationObserver(read)
